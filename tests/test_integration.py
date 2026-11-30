@@ -3,8 +3,9 @@
 Start the fixture from ``compose.yaml`` and seed it first::
 
     docker compose up -d --wait
-    docker compose exec -T forgejo forgejo admin user create --admin \
-        --username mcp --password mcp-admin-pass --email mcp@example.com
+    docker compose exec -T --user git forgejo forgejo admin user create --admin \
+        --username mcp --password mcp-admin-pass --email mcp@example.com \
+        --must-change-password=false
     $env:FORGEJO_URL = "http://localhost:3000"
     $env:FORGEJO_ACCESS_TOKEN = "<token>"
     $env:FORGEJO_INTEGRATION = "1"

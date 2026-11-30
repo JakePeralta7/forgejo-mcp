@@ -84,9 +84,9 @@ jobs:
         run: docker compose up -d --wait
       - name: Create fixture admin
         run: |
-          docker compose exec -T forgejo forgejo admin user create \
+          docker compose exec -T --user git forgejo forgejo admin user create \
             --admin --username mcp --password mcp-admin-pass \
-            --email mcp@example.com
+            --email mcp@example.com --must-change-password=false
       - name: Seed fixture
         run: |
           TOKEN=$(uv run python evals/seed.py --print-token | tail -n 1)
