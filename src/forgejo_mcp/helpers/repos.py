@@ -1,135 +1,161 @@
-"""Repository, branch, label, milestone, and topic tools."""
+"""Repository, branch, label, milestone, release, tag and topic tools."""
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
-import httpx
-
-from forgejo_mcp.client import list_page, pagination_params, request
-from forgejo_mcp.server import READ_ONLY, READ_ONLY_MODE, forgejo_errors, get_client, logger, mcp
-
-
-@forgejo_errors
-def do_get_repo(client: httpx.Client, owner: str, repo: str) -> dict[str, Any]:
-    return request(client, "GET", f"/repos/{owner}/{repo}").json()
-
-
-@forgejo_errors
-def do_list_repos(
-    client: httpx.Client, owner: str, page: int | None = None, limit: int | None = None
-) -> dict[str, Any]:
-    return list_page(
-        client, "GET", f"/users/{owner}/repos", params=pagination_params(page, limit)
-    )
+from forgejo_mcp import runtime
+from forgejo_mcp.client import Client
+from forgejo_mcp.helpers._shared import deleted, one, paged, write
+from forgejo_mcp.results import DeletedResult, ListResult
+from forgejo_mcp.schema import (
+    Branch,
+    Confirm,
+    Limit,
+    Owner,
+    Page,
+    ReleaseId,
+    Repo,
+    Sha,
+    State,
+    TagName,
+)
 
 
-@forgejo_errors
-def do_search_repos(
-    client: httpx.Client, q: str, page: int | None = None, limit: int | None = None
-) -> dict[str, Any]:
-    params = pagination_params(page, limit)
-    params["q"] = q
-    return list_page(client, "GET", "/repos/search", params=params)
+@runtime.forgejo_errors
+def do_get_repo(client: Client, owner: str, repo: str) -> dict[str, Any]:
+    return one(client, "GET", f"/repos/{owner}/{repo}")
 
 
-@forgejo_errors
+@runtime.forgejo_errors
+def do_list_repos(client: Client, owner: str, page: int = 1, limit: int = 50) -> ListResult:
+    return paged(client, "GET", f"/users/{owner}/repos", page=page, limit=limit)
+
+
+@runtime.forgejo_errors
+def do_search_repos(client: Client, q: str, page: int = 1, limit: int = 50) -> ListResult:
+    return paged(client, "GET", "/repos/search", params={"q": q}, page=page, limit=limit)
+
+
+@runtime.forgejo_errors
 def do_create_repo(
-    client: httpx.Client,
+    client: Client,
     name: str,
     private: bool = False,
     description: str | None = None,
     auto_init: bool = False,
 ) -> dict[str, Any]:
-    body: dict[str, Any] = {"name": name, "private": private, "auto_init": auto_init}
+    body: dict[str, Any] = {
+        "name": name,
+        "private": private,
+        "auto_init": auto_init,
+    }
     if description:
         body["description"] = description
-    return request(client, "POST", "/user/repos", json=body).json()
+    return write(client, "POST", "/user/repos", json=body)
 
 
-@forgejo_errors
-def do_fork_repo(client: httpx.Client, owner: str, repo: str) -> dict[str, Any]:
-    return request(client, "POST", f"/repos/{owner}/{repo}/forks").json()
+@runtime.forgejo_errors
+def do_update_repo(
+    client: Client,
+    owner: str,
+    repo: str,
+    description: str | None = None,
+    private: bool | None = None,
+    archived: bool | None = None,
+    default_branch: str | None = None,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {}
+    if description is not None:
+        body["description"] = description
+    if private is not None:
+        body["private"] = private
+    if archived is not None:
+        body["archived"] = archived
+    if default_branch is not None:
+        body["default_branch"] = default_branch
+    return write(client, "PATCH", f"/repos/{owner}/{repo}", json=body)
 
 
-@forgejo_errors
-def do_delete_repo(client: httpx.Client, owner: str, repo: str) -> dict[str, Any]:
-    resp = request(client, "DELETE", f"/repos/{owner}/{repo}")
-    return {"deleted": True, "owner": owner, "repo": repo, "status": resp.status_code}
+@runtime.forgejo_errors
+def do_fork_repo(client: Client, owner: str, repo: str) -> dict[str, Any]:
+    return write(client, "POST", f"/repos/{owner}/{repo}/forks")
 
 
-@forgejo_errors
+@runtime.forgejo_errors
+def do_delete_repo(client: Client, owner: str, repo: str) -> DeletedResult:
+    return deleted(client, "DELETE", f"/repos/{owner}/{repo}")
+
+
+@runtime.forgejo_errors
 def do_list_branches(
-    client: httpx.Client, owner: str, repo: str, page: int | None = None, limit: int | None = None
-) -> dict[str, Any]:
-    return list_page(
-        client,
-        "GET",
-        f"/repos/{owner}/{repo}/branches",
-        params=pagination_params(page, limit),
-    )
+    client: Client, owner: str, repo: str, page: int = 1, limit: int = 50
+) -> ListResult:
+    return paged(client, "GET", f"/repos/{owner}/{repo}/branches", page=page, limit=limit)
 
 
-@forgejo_errors
+@runtime.forgejo_errors
+def do_get_branch(client: Client, owner: str, repo: str, branch: str) -> dict[str, Any]:
+    return one(client, "GET", f"/repos/{owner}/{repo}/branches/{branch}")
+
+
+@runtime.forgejo_errors
 def do_create_branch(
-    client: httpx.Client, owner: str, repo: str, new_branch: str, old_ref: str
+    client: Client, owner: str, repo: str, new_branch: str, old_ref: str
 ) -> dict[str, Any]:
-    return request(
+    return write(
         client,
         "POST",
         f"/repos/{owner}/{repo}/branches",
         json={"new_branch_name": new_branch, "old_ref_name": old_ref},
-    ).json()
-
-
-@forgejo_errors
-def do_delete_branch(client: httpx.Client, owner: str, repo: str, branch: str) -> dict[str, Any]:
-    resp = request(client, "DELETE", f"/repos/{owner}/{repo}/branches/{branch}")
-    return {"deleted": True, "branch": branch, "status": resp.status_code}
-
-
-@forgejo_errors
-def do_list_labels(
-    client: httpx.Client, owner: str, repo: str, page: int | None = None, limit: int | None = None
-) -> dict[str, Any]:
-    return list_page(
-        client,
-        "GET",
-        f"/repos/{owner}/{repo}/labels",
-        params=pagination_params(page, limit),
     )
 
 
-@forgejo_errors
-def do_create_label(
-    client: httpx.Client, owner: str, repo: str, name: str, color: str
-) -> dict[str, Any]:
-    return request(
-        client, "POST", f"/repos/{owner}/{repo}/labels", json={"name": name, "color": color}
-    ).json()
+@runtime.forgejo_errors
+def do_delete_branch(client: Client, owner: str, repo: str, branch: str) -> DeletedResult:
+    return deleted(client, "DELETE", f"/repos/{owner}/{repo}/branches/{branch}")
 
 
-@forgejo_errors
+@runtime.forgejo_errors
+def do_list_labels(
+    client: Client, owner: str, repo: str, page: int = 1, limit: int = 50
+) -> ListResult:
+    return paged(client, "GET", f"/repos/{owner}/{repo}/labels", page=page, limit=limit)
+
+
+@runtime.forgejo_errors
+def do_create_label(client: Client, owner: str, repo: str, name: str, color: str) -> dict[str, Any]:
+    return write(
+        client,
+        "POST",
+        f"/repos/{owner}/{repo}/labels",
+        json={"name": name, "color": color},
+    )
+
+
+@runtime.forgejo_errors
 def do_list_milestones(
-    client: httpx.Client,
+    client: Client,
     owner: str,
     repo: str,
     state: str | None = None,
-    page: int | None = None,
-    limit: int | None = None,
-) -> dict[str, Any]:
-    params = pagination_params(page, limit)
-    if state:
-        params["state"] = state
-    return list_page(
-        client, "GET", f"/repos/{owner}/{repo}/milestones", params=params
+    page: int = 1,
+    limit: int = 50,
+) -> ListResult:
+    params = {"state": state} if state else None
+    return paged(
+        client,
+        "GET",
+        f"/repos/{owner}/{repo}/milestones",
+        params=params,
+        page=page,
+        limit=limit,
     )
 
 
-@forgejo_errors
+@runtime.forgejo_errors
 def do_create_milestone(
-    client: httpx.Client,
+    client: Client,
     owner: str,
     repo: str,
     title: str,
@@ -138,170 +164,384 @@ def do_create_milestone(
     body: dict[str, Any] = {"title": title}
     if description:
         body["description"] = description
-    return request(
-        client, "POST", f"/repos/{owner}/{repo}/milestones", json=body
-    ).json()
+    return write(client, "POST", f"/repos/{owner}/{repo}/milestones", json=body)
 
 
-@forgejo_errors
-def do_list_repo_topics(client: httpx.Client, owner: str, repo: str) -> dict[str, Any]:
-    resp = request(client, "GET", f"/repos/{owner}/{repo}/topics")
-    return {"topics": (resp.json() or {}).get("topics", [])}
+@runtime.forgejo_errors
+def do_list_repo_topics(client: Client, owner: str, repo: str) -> dict[str, Any]:
+    payload = one(client, "GET", f"/repos/{owner}/{repo}/topics")
+    return {"topics": payload.get("topics", [])}
 
 
-@mcp.tool(annotations=READ_ONLY)
-def get_repo(owner: str, repo: str) -> dict[str, Any]:
+@runtime.forgejo_errors
+def do_update_repo_topics(
+    client: Client, owner: str, repo: str, topics: list[str]
+) -> dict[str, Any]:
+    return write(
+        client,
+        "PUT",
+        f"/repos/{owner}/{repo}/topics",
+        json={"topics": topics},
+    )
+
+
+@runtime.forgejo_errors
+def do_list_collaborators(
+    client: Client, owner: str, repo: str, page: int = 1, limit: int = 50
+) -> ListResult:
+    return paged(
+        client,
+        "GET",
+        f"/repos/{owner}/{repo}/collaborators",
+        page=page,
+        limit=limit,
+    )
+
+
+@runtime.forgejo_errors
+def do_list_releases(
+    client: Client, owner: str, repo: str, page: int = 1, limit: int = 50
+) -> ListResult:
+    return paged(client, "GET", f"/repos/{owner}/{repo}/releases", page=page, limit=limit)
+
+
+@runtime.forgejo_errors
+def do_get_release(client: Client, owner: str, repo: str, release_id: int) -> dict[str, Any]:
+    return one(client, "GET", f"/repos/{owner}/{repo}/releases/{release_id}")
+
+
+@runtime.forgejo_errors
+def do_create_release(
+    client: Client,
+    owner: str,
+    repo: str,
+    tag_name: str,
+    name: str | None = None,
+    body: str | None = None,
+    draft: bool = False,
+    prerelease: bool = False,
+    target_commitish: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "tag_name": tag_name,
+        "draft": draft,
+        "prerelease": prerelease,
+    }
+    if name:
+        payload["name"] = name
+    if body:
+        payload["body"] = body
+    if target_commitish:
+        payload["target_commitish"] = target_commitish
+    return write(client, "POST", f"/repos/{owner}/{repo}/releases", json=payload)
+
+
+@runtime.forgejo_errors
+def do_delete_release(client: Client, owner: str, repo: str, release_id: int) -> DeletedResult:
+    return deleted(client, "DELETE", f"/repos/{owner}/{repo}/releases/{release_id}")
+
+
+@runtime.forgejo_errors
+def do_list_tags(
+    client: Client, owner: str, repo: str, page: int = 1, limit: int = 50
+) -> ListResult:
+    return paged(client, "GET", f"/repos/{owner}/{repo}/tags", page=page, limit=limit)
+
+
+@runtime.forgejo_errors
+def do_create_tag(
+    client: Client,
+    owner: str,
+    repo: str,
+    tag_name: str,
+    target: str,
+    message: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"tag_name": tag_name, "target": target}
+    if message:
+        payload["message"] = message
+    return write(client, "POST", f"/repos/{owner}/{repo}/tags", json=payload)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def get_repo(owner: Owner, repo: Repo) -> dict[str, Any]:
     """Get a repository by owner and name."""
-    logger.debug("get_repo", extra={"owner": owner, "repo": repo})
-    return do_get_repo(get_client(), owner, repo)
+    return do_get_repo(runtime.get_client(), owner, repo)
 
 
-@mcp.tool(annotations=READ_ONLY)
-def list_repos(owner: str, page: int | None = None, limit: int | None = None) -> dict[str, Any]:
-    """List repositories owned by ``owner``."""
-    logger.debug("list_repos", extra={"owner": owner, "page": page, "limit": limit})
-    return do_list_repos(get_client(), owner, page, limit)
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_repos(owner: Owner, page: Page = 1, limit: Limit = 50) -> ListResult:
+    """List repositories owned by ``owner`` (paginated)."""
+    return do_list_repos(runtime.get_client(), owner, page, limit)
 
 
-@mcp.tool(annotations=READ_ONLY)
-def search_repos(q: str, page: int | None = None, limit: int | None = None) -> dict[str, Any]:
-    """Search for repositories matching ``q``."""
-    logger.debug("search_repos", extra={"query": q, "page": page, "limit": limit})
-    return do_search_repos(get_client(), q, page, limit)
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def search_repos(q: str, page: Page = 1, limit: Limit = 50) -> ListResult:
+    """Search for repositories matching ``q`` (paginated)."""
+    return do_search_repos(runtime.get_client(), q, page, limit)
 
 
-def _register_create_repo():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "create_repo", "reason": "read_only_mode"})
-        return
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_branches(owner: Owner, repo: Repo, page: Page = 1, limit: Limit = 50) -> ListResult:
+    """List branches in a repository (paginated)."""
+    return do_list_branches(runtime.get_client(), owner, repo, page, limit)
 
-    @mcp.tool()
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def get_branch(owner: Owner, repo: Repo, branch: Branch) -> dict[str, Any]:
+    """Get one branch by name."""
+    return do_get_branch(runtime.get_client(), owner, repo, branch)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_labels(owner: Owner, repo: Repo, page: Page = 1, limit: Limit = 50) -> ListResult:
+    """List issue labels in a repository (paginated)."""
+    return do_list_labels(runtime.get_client(), owner, repo, page, limit)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_milestones(
+    owner: Owner,
+    repo: Repo,
+    state: State = None,
+    page: Page = 1,
+    limit: Limit = 50,
+) -> ListResult:
+    """List milestones in a repository (paginated)."""
+    return do_list_milestones(runtime.get_client(), owner, repo, state, page, limit)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_repo_topics(owner: Owner, repo: Repo) -> dict[str, Any]:
+    """List the topics of a repository."""
+    return do_list_repo_topics(runtime.get_client(), owner, repo)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_collaborators(owner: Owner, repo: Repo, page: Page = 1, limit: Limit = 50) -> ListResult:
+    """List a repository's collaborators (paginated)."""
+    return do_list_collaborators(runtime.get_client(), owner, repo, page, limit)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_releases(owner: Owner, repo: Repo, page: Page = 1, limit: Limit = 50) -> ListResult:
+    """List releases in a repository (paginated)."""
+    return do_list_releases(runtime.get_client(), owner, repo, page, limit)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def get_release(owner: Owner, repo: Repo, release_id: ReleaseId) -> dict[str, Any]:
+    """Get one release by id."""
+    return do_get_release(runtime.get_client(), owner, repo, release_id)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_tags(owner: Owner, repo: Repo, page: Page = 1, limit: Limit = 50) -> ListResult:
+    """List tags in a repository (paginated)."""
+    return do_list_tags(runtime.get_client(), owner, repo, page, limit)
+
+
+def _register_create_repo() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
     def create_repo(
-        name: str, private: bool = False, description: str | None = None, auto_init: bool = False
+        name: str,
+        private: bool = False,
+        description: str | None = None,
+        auto_init: bool = False,
     ) -> dict[str, Any]:
         """Create a repository owned by the authenticated user."""
-        logger.debug("create_repo", extra={"name": name, "private": private})
-        return do_create_repo(get_client(), name, private, description, auto_init)
+        return do_create_repo(runtime.get_client(), name, private, description, auto_init)
 
 
-_register_create_repo()
+def _register_update_repo() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def update_repo(
+        owner: Owner,
+        repo: Repo,
+        description: str | None = None,
+        private: bool | None = None,
+        archived: bool | None = None,
+        default_branch: Branch | None = None,
+    ) -> dict[str, Any]:
+        """Update repository settings (description, visibility, archive state)."""
+        return do_update_repo(
+            runtime.get_client(),
+            owner,
+            repo,
+            description,
+            private,
+            archived,
+            default_branch,
+        )
 
 
-def _register_fork_repo():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "fork_repo", "reason": "read_only_mode"})
-        return
-
-    @mcp.tool()
-    def fork_repo(owner: str, repo: str) -> dict[str, Any]:
+def _register_fork_repo() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def fork_repo(owner: Owner, repo: Repo) -> dict[str, Any]:
         """Fork a repository into the authenticated user's account."""
-        logger.debug("fork_repo", extra={"owner": owner, "repo": repo})
-        return do_fork_repo(get_client(), owner, repo)
+        return do_fork_repo(runtime.get_client(), owner, repo)
 
 
-_register_fork_repo()
+def _register_delete_repo() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_DESTRUCTIVE)
+    def delete_repo(owner: Owner, repo: Repo, confirm: Confirm = False) -> DeletedResult:
+        """Delete a repository (requires confirm=true)."""
+        runtime.require_confirm(confirm, "delete_repo")
+        return do_delete_repo(runtime.get_client(), owner, repo)
 
 
-def _register_delete_repo():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "delete_repo", "reason": "read_only_mode"})
-        return
-
-    @mcp.tool()
-    def delete_repo(owner: str, repo: str) -> dict[str, Any]:
-        """Delete a repository."""
-        logger.debug("delete_repo", extra={"owner": owner, "repo": repo})
-        return do_delete_repo(get_client(), owner, repo)
-
-
-_register_delete_repo()
-
-
-@mcp.tool(annotations=READ_ONLY)
-def list_branches(owner: str, repo: str, page: int | None = None, limit: int | None = None) -> dict[str, Any]:
-    """List branches in a repository."""
-    logger.debug("list_branches", extra={"owner": owner, "repo": repo, "page": page, "limit": limit})
-    return do_list_branches(get_client(), owner, repo, page, limit)
-
-
-def _register_create_branch():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "create_branch", "reason": "read_only_mode"})
-        return
-
-    @mcp.tool()
-    def create_branch(owner: str, repo: str, new_branch: str, old_ref: str) -> dict[str, Any]:
+def _register_create_branch() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def create_branch(
+        owner: Owner, repo: Repo, new_branch: Branch, old_ref: Branch
+    ) -> dict[str, Any]:
         """Create a branch named ``new_branch`` from ``old_ref``."""
-        logger.debug("create_branch", extra={"owner": owner, "repo": repo, "new_branch": new_branch, "old_ref": old_ref})
-        return do_create_branch(get_client(), owner, repo, new_branch, old_ref)
+        return do_create_branch(runtime.get_client(), owner, repo, new_branch, old_ref)
 
 
-_register_create_branch()
+def _register_delete_branch() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_DESTRUCTIVE)
+    def delete_branch(
+        owner: Owner, repo: Repo, branch: Branch, confirm: Confirm = False
+    ) -> DeletedResult:
+        """Delete a branch (requires confirm=true)."""
+        runtime.require_confirm(confirm, "delete_branch")
+        return do_delete_branch(runtime.get_client(), owner, repo, branch)
 
 
-def _register_delete_branch():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "delete_branch", "reason": "read_only_mode"})
-        return
-
-    @mcp.tool()
-    def delete_branch(owner: str, repo: str, branch: str) -> dict[str, Any]:
-        """Delete a branch."""
-        logger.debug("delete_branch", extra={"owner": owner, "repo": repo, "branch": branch})
-        return do_delete_branch(get_client(), owner, repo, branch)
-
-
-_register_delete_branch()
-
-
-@mcp.tool(annotations=READ_ONLY)
-def list_labels(owner: str, repo: str, page: int | None = None, limit: int | None = None) -> dict[str, Any]:
-    """List issue labels in a repository."""
-    logger.debug("list_labels", extra={"owner": owner, "repo": repo, "page": page, "limit": limit})
-    return do_list_labels(get_client(), owner, repo, page, limit)
-
-
-def _register_create_label():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "create_label", "reason": "read_only_mode"})
-        return
-
-    @mcp.tool()
-    def create_label(owner: str, repo: str, name: str, color: str) -> dict[str, Any]:
+def _register_create_label() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def create_label(owner: Owner, repo: Repo, name: str, color: str) -> dict[str, Any]:
         """Create a label. ``color`` is a hex string like ``#ff0000``."""
-        logger.debug("create_label", extra={"owner": owner, "repo": repo, "name": name, "color": color})
-        return do_create_label(get_client(), owner, repo, name, color)
+        return do_create_label(runtime.get_client(), owner, repo, name, color)
 
 
-_register_create_label()
-
-
-@mcp.tool(annotations=READ_ONLY)
-def list_milestones(
-    owner: str, repo: str, state: str | None = None, page: int | None = None, limit: int | None = None
-) -> dict[str, Any]:
-    """List milestones in a repository (``state``: open/closed/all)."""
-    logger.debug("list_milestones", extra={"owner": owner, "repo": repo, "state": state, "page": page, "limit": limit})
-    return do_list_milestones(get_client(), owner, repo, state, page, limit)
-
-
-def _register_create_milestone():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "create_milestone", "reason": "read_only_mode"})
-        return
-
-    @mcp.tool()
-    def create_milestone(owner: str, repo: str, title: str, description: str | None = None) -> dict[str, Any]:
+def _register_create_milestone() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def create_milestone(
+        owner: Owner,
+        repo: Repo,
+        title: str,
+        description: str | None = None,
+    ) -> dict[str, Any]:
         """Create a milestone."""
-        logger.debug("create_milestone", extra={"owner": owner, "repo": repo, "title": title})
-        return do_create_milestone(get_client(), owner, repo, title, description)
+        return do_create_milestone(runtime.get_client(), owner, repo, title, description)
 
 
-_register_create_milestone()
+def _register_update_repo_topics() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def update_repo_topics(owner: Owner, repo: Repo, topics: list[str]) -> dict[str, Any]:
+        """Replace a repository's topics."""
+        return do_update_repo_topics(runtime.get_client(), owner, repo, topics)
 
 
-@mcp.tool(annotations=READ_ONLY)
-def list_repo_topics(owner: str, repo: str) -> dict[str, Any]:
-    """List the topics of a repository."""
-    logger.debug("list_repo_topics", extra={"owner": owner, "repo": repo})
-    return do_list_repo_topics(get_client(), owner, repo)
+def _register_create_release() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def create_release(
+        owner: Owner,
+        repo: Repo,
+        tag_name: TagName,
+        name: str | None = None,
+        body: str | None = None,
+        draft: bool = False,
+        prerelease: bool = False,
+        target_commitish: Branch | None = None,
+    ) -> dict[str, Any]:
+        """Create a release (optionally with a new tag)."""
+        return do_create_release(
+            runtime.get_client(),
+            owner,
+            repo,
+            tag_name,
+            name,
+            body,
+            draft,
+            prerelease,
+            target_commitish,
+        )
+
+
+def _register_delete_release() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_DESTRUCTIVE)
+    def delete_release(
+        owner: Owner, repo: Repo, release_id: ReleaseId, confirm: Confirm = False
+    ) -> DeletedResult:
+        """Delete a release (requires confirm=true)."""
+        runtime.require_confirm(confirm, "delete_release")
+        return do_delete_release(runtime.get_client(), owner, repo, release_id)
+
+
+def _register_create_tag() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def create_tag(
+        owner: Owner,
+        repo: Repo,
+        tag_name: TagName,
+        target: Sha,
+        message: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a tag pointing at ``target``."""
+        return do_create_tag(runtime.get_client(), owner, repo, tag_name, target, message)
+
+
+_WRITE_REGISTRARS = (
+    _register_create_repo,
+    _register_update_repo,
+    _register_fork_repo,
+    _register_delete_repo,
+    _register_create_branch,
+    _register_delete_branch,
+    _register_create_label,
+    _register_create_milestone,
+    _register_update_repo_topics,
+    _register_create_release,
+    _register_delete_release,
+    _register_create_tag,
+)
+
+
+def register_writes() -> None:
+    """Register this domain's write tools (idempotency is handled centrally)."""
+    for register in _WRITE_REGISTRARS:
+        register()
+
+
+__all__ = [
+    "do_create_branch",
+    "do_create_label",
+    "do_create_milestone",
+    "do_create_release",
+    "do_create_repo",
+    "do_create_tag",
+    "do_delete_branch",
+    "do_delete_release",
+    "do_delete_repo",
+    "do_fork_repo",
+    "do_get_branch",
+    "do_get_release",
+    "do_get_repo",
+    "do_list_branches",
+    "do_list_collaborators",
+    "do_list_labels",
+    "do_list_milestones",
+    "do_list_releases",
+    "do_list_repo_topics",
+    "do_list_repos",
+    "do_list_tags",
+    "do_search_repos",
+    "do_update_repo",
+    "do_update_repo_topics",
+    "get_branch",
+    "get_release",
+    "get_repo",
+    "list_branches",
+    "list_collaborators",
+    "list_labels",
+    "list_milestones",
+    "list_releases",
+    "list_repo_topics",
+    "list_repos",
+    "list_tags",
+    "register_writes",
+    "search_repos",
+]

@@ -43,10 +43,11 @@ class TestSearchUsers:
     def test_shape_and_params(self, client):
         json_response(client, [{"id": 1}], headers={"x-total-count": "1"})
         result = do_search_users(client, "alice", limit=5)
-        assert result == {"items": [{"id": 1}], "total_count": 1}
+        assert result["items"] == [{"id": 1}]
+        assert result["total_count"] == 1
         kwargs = client.request.call_args.kwargs
         assert kwargs["params"]["q"] == "alice"
-        assert kwargs["params"]["limit"] == 5
+        assert kwargs["params"]["limit"] == 6
 
 
 class TestGetMyUser:
@@ -63,7 +64,7 @@ class TestListMyRepos:
         result = do_list_my_repos(client, page=2, limit=50)
         assert result["total_count"] == 3
         kwargs = client.request.call_args.kwargs
-        assert kwargs["params"] == {"page": 2, "limit": 50}
+        assert kwargs["params"] == {"page": 2, "limit": 51}
 
 
 class TestNotifications:

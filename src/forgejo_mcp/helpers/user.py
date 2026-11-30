@@ -2,106 +2,139 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
-import httpx
-
-from forgejo_mcp.client import list_page, pagination_params, request
-from forgejo_mcp.server import READ_ONLY, READ_ONLY_MODE, forgejo_errors, get_client, logger, mcp
-
-
-@forgejo_errors
-def do_get_user(client: httpx.Client, username: str) -> dict[str, Any]:
-    return request(client, "GET", f"/users/{username}").json()
+from forgejo_mcp import runtime
+from forgejo_mcp.client import Client, request
+from forgejo_mcp.helpers._shared import one, paged, success
+from forgejo_mcp.results import ListResult, SuccessResult
+from forgejo_mcp.schema import Limit, Page, ThreadId, Username
 
 
-@forgejo_errors
-def do_search_users(
-    client: httpx.Client, q: str, limit: int = 10
-) -> dict[str, Any]:
-    params = pagination_params(limit=limit)
-    params["q"] = q
-    return list_page(client, "GET", "/users/search", params=params)
+@runtime.forgejo_errors
+def do_get_user(client: Client, username: str) -> dict[str, Any]:
+    return one(client, "GET", f"/users/{username}")
 
 
-@forgejo_errors
-def do_get_my_user(client: httpx.Client) -> dict[str, Any]:
-    return request(client, "GET", "/user").json()
+@runtime.forgejo_errors
+def do_get_my_user(client: Client) -> dict[str, Any]:
+    return one(client, "GET", "/user")
 
 
-@forgejo_errors
-def do_list_my_repos(
-    client: httpx.Client, page: int | None = None, limit: int | None = None
-) -> dict[str, Any]:
-    return list_page(
-        client, "GET", "/user/repos", params=pagination_params(page, limit)
-    )
+@runtime.forgejo_errors
+def do_search_users(client: Client, q: str, limit: int = 10) -> ListResult:
+    return paged(client, "GET", "/users/search", params={"q": q}, limit=limit)
 
 
-@forgejo_errors
-def do_get_notifications(
-    client: httpx.Client, page: int | None = None, limit: int | None = None
-) -> dict[str, Any]:
-    return list_page(
-        client, "GET", "/notifications", params=pagination_params(page, limit)
-    )
+@runtime.forgejo_errors
+def do_list_my_repos(client: Client, page: int = 1, limit: int = 50) -> ListResult:
+    return paged(client, "GET", "/user/repos", page=page, limit=limit)
 
 
-@forgejo_errors
-def do_mark_notifications_read(client: httpx.Client) -> dict[str, Any]:
-    # Forgejo's PUT /notifications has no per-thread endpoint: it marks
-    # notifications read via query params (all=true applies to everything).
+@runtime.forgejo_errors
+def do_get_notifications(client: Client, page: int = 1, limit: int = 50) -> ListResult:
+    return paged(client, "GET", "/notifications", page=page, limit=limit)
+
+
+@runtime.forgejo_errors
+def do_get_notification_thread(client: Client, thread_id: int) -> dict[str, Any]:
+    return one(client, "GET", f"/notifications/threads/{thread_id}")
+
+
+@runtime.forgejo_errors
+def do_mark_notifications_read(client: Client) -> dict[str, Any]:
+    # Forgejo's PUT /notifications has no per-thread body: `all=true` marks
+    # every notification thread read.
     resp = request(client, "PUT", "/notifications", params={"all": "true"})
-    count = len(resp.json()) if resp.content else 0
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = []
+    count = len(payload) if isinstance(payload, list) else 0
     return {"marked_read": True, "count": count}
 
 
-@mcp.tool(annotations=READ_ONLY)
-def get_user(username: str) -> dict[str, Any]:
+@runtime.forgejo_errors
+def do_mark_notification_thread_read(client: Client, thread_id: int) -> SuccessResult:
+    return success(client, "PUT", f"/notifications/threads/{thread_id}")
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def get_user(username: Username) -> dict[str, Any]:
     """Get information about a user by username."""
-    logger.debug("get_user", extra={"username": username})
-    return do_get_user(get_client(), username)
+    return do_get_user(runtime.get_client(), username)
 
 
-@mcp.tool(annotations=READ_ONLY)
-def search_users(q: str, limit: int = 10) -> dict[str, Any]:
-    """Search for users matching ``q``. Returns ``{items, total_count}``."""
-    logger.debug("search_users", extra={"query": q, "limit": limit})
-    return do_search_users(get_client(), q, limit)
-
-
-@mcp.tool(annotations=READ_ONLY)
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
 def get_my_user() -> dict[str, Any]:
     """Get information about the authenticated user."""
-    logger.debug("get_my_user")
-    return do_get_my_user(get_client())
+    return do_get_my_user(runtime.get_client())
 
 
-@mcp.tool(annotations=READ_ONLY)
-def list_my_repos(page: int | None = None, limit: int | None = None) -> dict[str, Any]:
-    """List repositories owned by the authenticated user."""
-    logger.debug("list_my_repos", extra={"page": page, "limit": limit})
-    return do_list_my_repos(get_client(), page, limit)
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def search_users(q: str, limit: Limit = 10) -> ListResult:
+    """Search for users matching ``q`` (paginated)."""
+    return do_search_users(runtime.get_client(), q, limit)
 
 
-@mcp.tool(annotations=READ_ONLY)
-def get_notifications(page: int | None = None, limit: int | None = None) -> dict[str, Any]:
-    """List notifications for the authenticated user."""
-    logger.debug("get_notifications", extra={"page": page, "limit": limit})
-    return do_get_notifications(get_client(), page, limit)
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_my_repos(page: Page = 1, limit: Limit = 50) -> ListResult:
+    """List repositories owned by the authenticated user (paginated)."""
+    return do_list_my_repos(runtime.get_client(), page, limit)
 
 
-def _register_mark_notifications_read():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "mark_notifications_read", "reason": "read_only_mode"})
-        return
-    
-    @mcp.tool()
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def get_notifications(page: Page = 1, limit: Limit = 50) -> ListResult:
+    """List notifications for the authenticated user (paginated)."""
+    return do_get_notifications(runtime.get_client(), page, limit)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def get_notification_thread(thread_id: ThreadId) -> dict[str, Any]:
+    """Get one notification thread by id."""
+    return do_get_notification_thread(runtime.get_client(), thread_id)
+
+
+def _register_mark_notifications_read() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
     def mark_notifications_read() -> dict[str, Any]:
-        """Mark all notification threads as read."""
-        logger.debug("mark_notifications_read")
-        return do_mark_notifications_read(get_client())
+        """Mark every notification thread as read."""
+        return do_mark_notifications_read(runtime.get_client())
 
 
-_register_mark_notifications_read()
+def _register_mark_notification_thread_read() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def mark_notification_thread_read(thread_id: ThreadId) -> SuccessResult:
+        """Mark one notification thread as read."""
+        return do_mark_notification_thread_read(runtime.get_client(), thread_id)
+
+
+_WRITE_REGISTRARS = (
+    _register_mark_notifications_read,
+    _register_mark_notification_thread_read,
+)
+
+
+def register_writes() -> None:
+    """Register this domain's write tools (idempotency is handled centrally)."""
+    for register in _WRITE_REGISTRARS:
+        register()
+
+
+__all__ = [
+    "do_get_my_user",
+    "do_get_notification_thread",
+    "do_get_notifications",
+    "do_get_user",
+    "do_list_my_repos",
+    "do_mark_notification_thread_read",
+    "do_mark_notifications_read",
+    "do_search_users",
+    "get_my_user",
+    "get_notification_thread",
+    "get_notifications",
+    "get_user",
+    "list_my_repos",
+    "register_writes",
+    "search_users",
+]

@@ -11,43 +11,91 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v7
+      - name: Install dependencies
+        run: uv sync --group dev
+      - name: Ruff check
+        run: uv run ruff check .
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+  typecheck:
+    name: Type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v7
+      - name: Install dependencies
+        run: uv sync --group dev
+      - name: Run pyright
+        run: uv run pyright
+
   test:
-    name: Tests (Python ${{ matrix.python-version }})
+    name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.15"]
+        python-version: ["3.12", "3.15"]
     steps:
       - uses: actions/checkout@v7
-
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-
-      - name: Install uv
-        run: pip install uv
-
+      - uses: astral-sh/setup-uv@v7
       - name: Install dependencies
         run: uv sync --group dev
-
       - name: Run tests
         run: uv run pytest -q
 
-  typecheck:
-    name: Type Check (pyright)
+  docker:
+    name: Docker build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Build image
+        run: docker build -t forgejo-mcp:ci .
 
+  integration:
+    name: Integration
+    runs-on: ubuntu-latest
+    env:
+      FORGEJO_URL: http://localhost:3000
+      FORGEJO_INTEGRATION: "1"
+    steps:
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.15"
-
-      - name: Install uv
-        run: pip install uv
-
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v7
       - name: Install dependencies
         run: uv sync --group dev
-
-      - name: Run pyright
-        run: uv run pyright
+      - name: Start Forgejo
+        run: docker compose up -d --wait
+      - name: Create fixture admin
+        run: |
+          docker compose exec -T forgejo forgejo admin user create \
+            --admin --username mcp --password mcp-admin-pass \
+            --email mcp@example.com
+      - name: Seed fixture
+        run: |
+          TOKEN=$(uv run python evals/seed.py --print-token | tail -n 1)
+          echo "FORGEJO_ACCESS_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+      - name: Integration tests
+        run: uv run pytest -q -m integration
+      - name: Forgejo logs
+        if: always()
+        run: docker compose logs
+      - name: Stop Forgejo
+        if: always()
+        run: docker compose down -v

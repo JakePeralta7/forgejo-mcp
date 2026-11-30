@@ -1,104 +1,168 @@
 # AGENTS.md
 
-## Commands
+Guidance for AI agents working on the forgejo-mcp codebase.
 
-- Install deps: `uv sync --group dev` (creates `.venv`; Python >= 3.12)
-- Tests: `uv run pytest -q` — single test: `uv run pytest tests/test_issues.py -k name`
-- Build image: `docker build -t forgejo-mcp:dev .`
-- Run server: `uv run python -m forgejo_mcp` (fails fast with `RuntimeError`
-  unless `FORGEJO_URL`/`FORGEJO_ACCESS_TOKEN` are set)
-- There is no lint/typecheck config; pytest is the only automated gate.
-- Committed `pyrightconfig.json` points Pyright at `.venv`: until `uv sync`
-  has run, editors show false "Import could not be resolved" errors for
-  mcp/httpx/pytest — install deps before trusting diagnostics.
-- Dev shell is Windows PowerShell: inline `python -c "..."` breaks on quoting —
-  write a temp `.py` file instead.
+## Commands and verification tiers
+
+- Install: `uv sync --group dev` (Python >= 3.12; creates `.venv`).
+- `check` (edit loop): `uv run ruff check . && uv run ruff format --check . && uv run pyright`.
+- `check:commit`: the above plus `uv run pytest -q`.
+- Narrow loop: `uv run pytest tests/test_contracts.py -q` after changing a tool
+  signature, env var, or module boundary.
+- Run: `uv run python -m forgejo_mcp` with `FORGEJO_URL` and
+  `FORGEJO_ACCESS_TOKEN`. Logs go to stderr; stdout is MCP stdio only.
+- Build image: `docker build -t forgejo-mcp:dev .`.
+- Live read-only checks: start `compose.yaml`, seed it (see `evals/README.md`),
+  set `FORGEJO_INTEGRATION=1`, then `uv run pytest -q -m integration`.
+- Committed `pyrightconfig.json` points at `.venv`; install deps before trusting
+  editor "import could not be resolved" diagnostics.
+- The dev shell is Windows PowerShell; prefer temp `.py` files over inline
+  `python -c "..."` to avoid quoting problems.
 
 ## Layout / architecture
 
-This project intentionally mirrors the structure and conventions of
-`s3-mcp` (a single, small server entry plus testable plain helpers). Unlike
-s3-mcp, which keeps ~11 tools in one module, forgejo-mcp exposes ~40 tools, so
-the helpers/tools are split by domain while keeping one thin entry module.
+- `src/forgejo_mcp/runtime.py` — the single `MCPServer`, the injected HTTP
+  client, the `ContextVar` correlation ID, tool annotations (`READ_ONLY`,
+  `WRITE_SAFE`, `WRITE_DESTRUCTIVE`), `ForgejoMcpError`, `require_confirm`,
+  `ensure_writes_allowed`, the log-safe argument/error helpers, and the
+  `forgejo_errors` decorator. Helpers import this module; it imports no
+  helpers, so there is no cycle.
+- `src/forgejo_mcp/server.py` — `load_settings(env)` → frozen `Settings` →
+  `create_client` → stderr logging → `register_helpers(read_only)` →
+  `mcp.run(transport="stdio")`. `access_token` is `field(repr=False)`.
+- `src/forgejo_mcp/client.py` — the ONLY module that imports `httpx` (plus
+  `runtime` for exception types). It owns the base URL, write gate,
+  page/limit validation, envelope unwrapping and the pagination envelope.
+- `src/forgejo_mcp/schema.py` — shared `Annotated` argument aliases
+  (`Owner`, `Repo`, `Page`, `Limit`, `Index`, `FilePath`, `Confirm`, ...) so
+  descriptions and constraints live in one place.
+- `src/forgejo_mcp/results.py` — `ListResult`, `DeletedResult`,
+  `SuccessResult`, `DispatchedResult`, `FileContentResult` TypedDicts. Returning
+  these gives the SDK a real `outputSchema`.
+- `src/forgejo_mcp/helpers/` — one module per domain (`user`, `repos`, `files`,
+  `issues`, `pulls`, `actions`, `orgs`) plus `_shared.py` (`paged`, `one`,
+  `write`, `deleted`, `success`).
+- Read tools register when `forgejo_mcp.helpers` is imported. Write tools
+  register through `helpers.register_writes()`, called by
+  `server.register_helpers` only after settings load and only when
+  `FORGEJO_READ_ONLY` is false. **Never** call write registration at module
+  import time, and never copy `runtime.READ_ONLY_MODE` into a helper module:
+  that is how the old code silently ignored read-only mode.
 
-- `src/forgejo_mcp/server.py`: env parsing (`load_settings`) -> HTTP client
-  factory (`create_client`) -> `@forgejo_errors` decorator -> the
-  `MCPServer` instance where every domain's tools are registered -> `main()`.
-- `src/forgejo_mcp/client.py`: the only place that talks HTTP. Provides a
-  paginated, response-envelope-aware `request(client, method, path, ...)`
-  helper shared by all domain modules.
-- `src/forgejo_mcp/helpers/` — one module per domain (`user`, `repos`,
-  `files`, `issues`, `pulls`, `actions`, `orgs`). Each defines plain
-  synchronous `do_*(client, ...)` helpers that take the httpx client as the
-  first argument, plus the `@tool` registrations on the shared `mcp` server.
-  New tools must follow this split; tests call helpers directly with a
-  MagicMock httpx client and never go through async MCP machinery.
-- Entrypoint chain: `python -m forgejo_mcp` -> `__main__.py` ->
-  `server.main()` builds ONE httpx client from env, registers all domain
-  tools, then `mcp.run(transport="stdio")`.
-- The client lives in a module global (`_client`) set by `main()` or injected
-  in tests via `server.set_client(client)`. Never build clients at import time.
-- A dict return from a tool reaches test clients as
-  `structured_content == {"result": ...}`.
+## Forgejo API conventions
+
+- Base path is `{FORGEJO_URL}/api/v1`; `client.request` joins the path and
+  raises on non-2xx.
+- Some endpoints return a bare array, some `{"ok": true, "data": [...]}`, and
+  Actions returns `{"total_count": n, "workflow_runs": [...]}`. `list_page`
+  normalizes all three; pass `items_key` when the key is not `data`,
+  `workflow_runs`, `workflows` or `jobs`.
+- Paginated list tools request `limit + 1` rows and return
+  `items`, `total_count`, `returned_count`, `has_more`, `next_page`,
+  `query_id`. `total_count` prefers `x-total-count` and falls back to the
+  body's `total_count`, then `null`.
+- `labels` on issue creation is `[]int64`; numeric strings are coerced.
+- `list_issues(type="issues")` excludes pull requests; without the filter the
+  endpoint returns both.
+- Branch names are interpolated into the path, so prefer names without `/` in
+  fixtures.
+- Updates use `PATCH`; file content is base64-encoded by the helper.
+
+## Tool conventions
+
+- Every tool has annotations: `READ_ONLY` for reads, `WRITE_SAFE` for
+  non-destructive writes, `WRITE_DESTRUCTIVE` for deletes and merges.
+- Destructive tools (`delete_repo`, `delete_branch`, `delete_file`,
+  `delete_release`, `delete_issue_comment`) take `confirm: bool = False` and
+  call `runtime.require_confirm(confirm, "<tool>")` before touching the client.
+- Free-form update payloads use explicit keyword arguments, not `**kwargs`
+  (which the SDK renders as one unusable string parameter).
+- Tool docstrings are one line; parameter descriptions come from `schema.py`.
+- Never log passwords, access tokens or file contents. `runtime._safe_args`
+  redacts by parameter name (`token`, `password`, `content`, `body`, `data`);
+  add sensitive names to `runtime._SENSITIVE_KEY` if you introduce one.
+
+## Error handling
+
+- Decorate every `do_*` helper with `@runtime.forgejo_errors` so failures become
+  coded `ToolError`s. Confirmation errors raised in a tool wrapper are already
+  `ForgejoMcpError` (a `ToolError`), so they pass through unchanged.
+- Raise `runtime.ForgejoMcpError(code, message)` for anticipated failures.
+  Codes: `INVALID_INPUT`, `AUTH_FAILED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`,
+  `RATE_LIMITED`, `UPSTREAM_ERROR`, `HTTP_ERROR`, `READ_ONLY`,
+  `CONFIRMATION_REQUIRED`, `CONFIG_ERROR`, `INTERNAL_ERROR`.
+- The decorator sets and resets the correlation ID, logs safe arguments, maps
+  HTTP status codes, and redacts credentials from messages. A plain
+  `RuntimeError` reaches the model as a generic "Error executing tool <name>",
+  so never raise one from a helper.
 
 ## Config / env conventions
 
-- `load_settings(env)` returns a frozen `Settings` dataclass. Required:
-  `FORGEJO_URL`, `FORGEJO_ACCESS_TOKEN`. Optional: `FORGEJO_USER_AGENT`,
-  `FORGEJO_TIMEOUT`, `FORGEJO_TLS_INSECURE`. Missing required vars abort
-  startup.
-- Booleans (`FORGEJO_TLS_INSECURE`) accept `true/false/1/0/yes/no`
-  (case-insensitive); invalid values raise `RuntimeError`.
-- The client sends `Authorization: token <token>` (Forgejo's convention).
-
-## mcp SDK v2 pitfalls (`mcp>=2,<3`)
-
-- Import is `from mcp.server import MCPServer`. `mcp.server.fastmcp.FastMCP`
-  was removed in v2 — old tutorials/snippets will not import.
-- Pydantic fields are snake_case (`is_error`, `structured_content`,
-  `server_info`); the JSON wire stays camelCase via aliases.
-- Plain dicts are accepted for `@mcp.tool(annotations={...})`;
-  `ToolAnnotations` from `mcp_types` also works.
-- Errors: helpers that can fail are wrapped in `@forgejo_errors`, which
-  converts httpx HTTP/transport errors and `ValueError` into a short
-  `RuntimeError` (MCP turns that into an isError result). Raise `ValueError`
-  inside helpers for validation failures (e.g. bad page/limit).
-- `@tool` handlers must remain synchronous. Helpers that do network I/O are
-  synchronous httpx calls.
-
-## API / pagination conventions (Forgejo REST)
-
-- Base path is `{FORGEJO_URL}/api/v1`. Requests go through
-  `client.request()` which joins the path and raises on non-2xx.
-- Fetching a JSON dict/body should be driven by `expected` so the shared
-  helper can validate/serialize. New endpoints should route through
-  `client.request` rather than reaching into httpx directly.
-- Pageable list helpers return `{"items": [...], "total_count": n}`.
-  `total_count` comes from the `x-total-count` response header (0 when
-  absent). Pass `page`/`limit` as query params; clamp `limit` to a sane max.
-- File content: `get_file_content` returns UTF-8 `text` or a
-  `{encoding: "base64", ...}` envelope for binary content; `create_file` /
-  `update_file` accept a `base64` flag to decode base64 content to bytes.
+- `.env.example` is the canonical list. `load_settings(env)` accepts a mapping
+  so tests do not monkeypatch `os.environ`.
+- Required: `FORGEJO_URL` + `FORGEJO_ACCESS_TOKEN`. Optional:
+  `FORGEJO_USER_AGENT`, `FORGEJO_TIMEOUT`, `FORGEJO_TLS_INSECURE`,
+  `FORGEJO_READ_ONLY`, `FORGEJO_MAX_ROWS`.
+- `FORGEJO_TLS_INSECURE` must be applied to the transport itself: httpx ignores
+  `Client(verify=...)` when a custom transport is supplied.
+- Booleans accept `true/false/1/0/yes/no/on/off` (case-insensitive); invalid
+  values abort startup. `tests/test_contracts.py` fails on an env var missing
+  from `.env.example`.
 
 ## Testing rules
 
-- Unit tests must not touch the network — mock the httpx client with
-  `MagicMock`. Fixtures live in the test files (no conftest.py); tests use
-  `server.set_client`.
-- Each `test_<domain>.py` file asserts request path/params and result shaping
-  for that domain's helpers, plus error-wrapping cases (HTTP error ->
-  RuntimeError) and pagination envelopes.
-- Live checks against a real endpoint are manual only: spawn the server
-  via `mcp.client.stdio.StdioServerParameters` with `FORGEJO_URL` and
-  `FORGEJO_ACCESS_TOKEN` set. Never hardcode credentials; pass them through env.
+- No network calls in unit tests. `tests/fakes.py` provides `FakeClient`,
+  `make_response`, `make_settings` and `call_tool`; `tests/conftest.py` clears
+  the injected client and resets runtime flags after every test.
+- Domain tests call `do_*` helpers directly with a recording client and assert
+  request path/params plus result shaping.
+- `tests/test_contracts.py` introspects `runtime.mcp.list_tools()` and asserts
+  the registry matches `EXPECTED_TOOLS` and the README table, every tool has
+  annotations and a one-line description, no tool exposes `kwargs`, list output
+  schemas are the envelope, write tools are not registered at import,
+  read-only mode skips write registration, only `client.py`/`runtime.py` import
+  httpx, and helpers do not read the environment.
+- `tests/test_runtime.py` covers error codes, redaction, correlation IDs and
+  the write gate.
+- Live checks live in `tests/test_integration.py` and are skipped unless
+  `FORGEJO_INTEGRATION=1`. They are read-only by design.
+- The evaluation set is `evals/forgejo.xml`; its answers assume the seeded
+  fixture described in `evals/README.md`.
 
-## Packaging / release gotchas
+## Add a new tool (recipe)
 
-- `README.md` is referenced by hatchling AND copied in the Dockerfile builder
-  stage — renaming/removing it breaks both builds.
-- `uv.lock` is committed; re-run `uv sync` after touching dependencies so it
-  updates.
-- `.github/workflows/release.yml`: every push to main runs pytest, then builds
-  and pushes `ghcr.io/<lowercased repo>:<pyproject version>` plus `:latest`.
-  Releasing = bump `version` in pyproject.toml and push to main. Git tags are
-  NOT used for releases and trigger nothing.
+1. Add a `do_<tool>(client: Client, ...)` helper in the right domain module; for
+   lists use `_shared.paged`, for one object `_shared.one`, for mutations
+   `_shared.write`/`deleted`.
+2. Validate identifiers through the `schema.py` aliases and page bounds through
+   `paged`/`validate_page`.
+3. Add a thin synchronous `@runtime.mcp.tool(annotations=...)` wrapper with a
+   one-line docstring. Reads are module-level; writes go inside the module's
+   `_register_*` function and its `_WRITE_REGISTRARS` tuple.
+4. Destructive tools take `confirm: Confirm = False` and call
+   `runtime.require_confirm`.
+5. Add a helper test and update `tests/test_contracts.py`'s `EXPECTED_TOOLS`,
+   `DESTRUCTIVE`, `CONFIRM_TOOLS`, and the README tool table.
+6. Run `uv run pytest tests/test_contracts.py -q`, then `check:commit`.
+
+## Docs index
+
+| Doc | Trust | Consult when |
+| --- | --- | --- |
+| `README.md` | Live | Configuring the server, tool list, result envelopes |
+| `.env.example` | Live | Adding or renaming an environment variable |
+| `pyproject.toml` | Live | Dependencies, scripts, Python version |
+| `compose.yaml` | Live | Running the seeded Forgejo for integration/evals |
+| `evals/forgejo.xml` | Live | Evaluation questions and stable answers |
+| `AGENTS.md` | Live | Commands, layout, conventions, verification tiers |
+
+Code and this instruction file win over Live docs; Live docs win over
+`README.md` prose where they disagree. If you change a convention, change this
+file in the same commit.
+
+## Releasing
+
+Every push to `main` runs lint, typecheck, tests, docker build and integration,
+then publishes `ghcr.io/<owner>/<repo>:<version>` and `:latest`, where
+`<version>` is read from `pyproject.toml`. Releasing = bump `version` in
+`pyproject.toml` and push to main. Git tags are not used for releases.

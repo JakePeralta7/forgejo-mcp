@@ -1,43 +1,54 @@
-"""Pull request and review tools."""
+"""Pull request, review and diff tools."""
 
 from __future__ import annotations
 
-import logging
 from typing import Any
 
-import httpx
+from forgejo_mcp import runtime
+from forgejo_mcp.client import Client, request
+from forgejo_mcp.helpers._shared import one, paged, write
+from forgejo_mcp.results import ListResult
+from forgejo_mcp.schema import (
+    Branch,
+    Index,
+    ItemState,
+    Limit,
+    Owner,
+    Page,
+    Repo,
+    ReviewId,
+    State,
+)
 
-from forgejo_mcp.client import list_page, pagination_params, request
-from forgejo_mcp.server import READ_ONLY, READ_ONLY_MODE, forgejo_errors, get_client, logger, mcp
 
-
-@forgejo_errors
+@runtime.forgejo_errors
 def do_list_pull_requests(
-    client: httpx.Client,
+    client: Client,
     owner: str,
     repo: str,
     state: str | None = None,
-    page: int | None = None,
-    limit: int | None = None,
-) -> dict[str, Any]:
-    params = pagination_params(page, limit)
-    if state:
-        params["state"] = state
-    return list_page(
-        client, "GET", f"/repos/{owner}/{repo}/pulls", params=params
+    page: int = 1,
+    limit: int = 50,
+) -> ListResult:
+    params = {"state": state} if state else None
+    return paged(
+        client,
+        "GET",
+        f"/repos/{owner}/{repo}/pulls",
+        params=params,
+        page=page,
+        limit=limit,
     )
 
 
-@forgejo_errors
-def do_get_pull_request(
-    client: httpx.Client, owner: str, repo: str, index: int
-) -> dict[str, Any]:
-    return request(client, "GET", f"/repos/{owner}/{repo}/pulls/{index}").json()
+@runtime.forgejo_errors
+def do_get_pull_request(client: Client, owner: str, repo: str, index: int) -> dict[str, Any]:
+    return one(client, "GET", f"/repos/{owner}/{repo}/pulls/{index}")
 
 
-@forgejo_errors
+@runtime.forgejo_errors
 def do_create_pull_request(
-    client: httpx.Client,
+    client: Client,
     owner: str,
     repo: str,
     title: str,
@@ -48,12 +59,12 @@ def do_create_pull_request(
     payload: dict[str, Any] = {"title": title, "head": head, "base": base}
     if body:
         payload["body"] = body
-    return request(client, "POST", f"/repos/{owner}/{repo}/pulls", json=payload).json()
+    return write(client, "POST", f"/repos/{owner}/{repo}/pulls", json=payload)
 
 
-@forgejo_errors
+@runtime.forgejo_errors
 def do_update_pull_request(
-    client: httpx.Client,
+    client: Client,
     owner: str,
     repo: str,
     index: int,
@@ -68,14 +79,12 @@ def do_update_pull_request(
         payload["body"] = body
     if state is not None:
         payload["state"] = state
-    return request(
-        client, "PATCH", f"/repos/{owner}/{repo}/pulls/{index}", json=payload
-    ).json()
+    return write(client, "PATCH", f"/repos/{owner}/{repo}/pulls/{index}", json=payload)
 
 
-@forgejo_errors
+@runtime.forgejo_errors
 def do_merge_pull_request(
-    client: httpx.Client, owner: str, repo: str, index: int, method: str = "merge"
+    client: Client, owner: str, repo: str, index: int, method: str = "merge"
 ) -> dict[str, Any]:
     resp = request(
         client,
@@ -83,43 +92,93 @@ def do_merge_pull_request(
         f"/repos/{owner}/{repo}/pulls/{index}/merge",
         json={"Do": method},
     )
-    # Forgejo returns 200 OK with an empty body on merge, so don't parse JSON.
+    # Forgejo answers a successful merge with 200 and an empty body.
     return {"merged": True, "status": resp.status_code}
 
 
-@forgejo_errors
+@runtime.forgejo_errors
 def do_list_pull_reviews(
-    client: httpx.Client, owner: str, repo: str, index: int
-) -> dict[str, Any]:
-    return list_page(
-        client, "GET", f"/repos/{owner}/{repo}/pulls/{index}/reviews", params=None
+    client: Client,
+    owner: str,
+    repo: str,
+    index: int,
+    page: int = 1,
+    limit: int = 50,
+) -> ListResult:
+    return paged(
+        client,
+        "GET",
+        f"/repos/{owner}/{repo}/pulls/{index}/reviews",
+        page=page,
+        limit=limit,
     )
 
 
-@forgejo_errors
+@runtime.forgejo_errors
 def do_get_pull_review(
-    client: httpx.Client, owner: str, repo: str, index: int, review_id: int
+    client: Client, owner: str, repo: str, index: int, review_id: int
 ) -> dict[str, Any]:
-    return request(
-        client, "GET", f"/repos/{owner}/{repo}/pulls/{index}/reviews/{review_id}"
-    ).json()
+    return one(client, "GET", f"/repos/{owner}/{repo}/pulls/{index}/reviews/{review_id}")
 
 
-@forgejo_errors
+@runtime.forgejo_errors
 def do_list_pull_review_comments(
-    client: httpx.Client, owner: str, repo: str, index: int, review_id: int
-) -> dict[str, Any]:
-    return list_page(
+    client: Client,
+    owner: str,
+    repo: str,
+    index: int,
+    review_id: int,
+    page: int = 1,
+    limit: int = 50,
+) -> ListResult:
+    return paged(
         client,
         "GET",
         f"/repos/{owner}/{repo}/pulls/{index}/reviews/{review_id}/comments",
-        params=None,
+        page=page,
+        limit=limit,
     )
 
 
-@forgejo_errors
+@runtime.forgejo_errors
+def do_list_pull_files(
+    client: Client,
+    owner: str,
+    repo: str,
+    index: int,
+    page: int = 1,
+    limit: int = 50,
+) -> ListResult:
+    return paged(
+        client,
+        "GET",
+        f"/repos/{owner}/{repo}/pulls/{index}/files",
+        page=page,
+        limit=limit,
+    )
+
+
+@runtime.forgejo_errors
+def do_list_pull_commits(
+    client: Client,
+    owner: str,
+    repo: str,
+    index: int,
+    page: int = 1,
+    limit: int = 50,
+) -> ListResult:
+    return paged(
+        client,
+        "GET",
+        f"/repos/{owner}/{repo}/pulls/{index}/commits",
+        page=page,
+        limit=limit,
+    )
+
+
+@runtime.forgejo_errors
 def do_create_pull_review(
-    client: httpx.Client,
+    client: Client,
     owner: str,
     repo: str,
     index: int,
@@ -132,127 +191,174 @@ def do_create_pull_review(
         payload["body"] = body
     if comments:
         payload["comments"] = comments
-    return request(
-        client, "POST", f"/repos/{owner}/{repo}/pulls/{index}/reviews", json=payload
-    ).json()
+    return write(
+        client,
+        "POST",
+        f"/repos/{owner}/{repo}/pulls/{index}/reviews",
+        json=payload,
+    )
 
 
-@mcp.tool(annotations=READ_ONLY)
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
 def list_pull_requests(
-    owner: str,
-    repo: str,
-    state: str | None = None,
-    page: int | None = None,
-    limit: int | None = None,
-) -> dict[str, Any]:
-    """List pull requests. ``state`` in open/closed/all."""
-    logger.debug("list_pull_requests", extra={"owner": owner, "repo": repo, "state": state, "page": page, "limit": limit})
-    return do_list_pull_requests(get_client(), owner, repo, state, page, limit)
+    owner: Owner,
+    repo: Repo,
+    state: State = None,
+    page: Page = 1,
+    limit: Limit = 50,
+) -> ListResult:
+    """List pull requests, optionally filtered by state (paginated)."""
+    return do_list_pull_requests(runtime.get_client(), owner, repo, state, page, limit)
 
 
-@mcp.tool(annotations=READ_ONLY)
-def get_pull_request(owner: str, repo: str, index: int) -> dict[str, Any]:
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def get_pull_request(owner: Owner, repo: Repo, index: Index) -> dict[str, Any]:
     """Get a pull request by its numeric index."""
-    logger.debug("get_pull_request", extra={"owner": owner, "repo": repo, "index": index})
-    return do_get_pull_request(get_client(), owner, repo, index)
+    return do_get_pull_request(runtime.get_client(), owner, repo, index)
 
 
-def _register_create_pull_request():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "create_pull_request", "reason": "read_only_mode"})
-        return
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_pull_reviews(
+    owner: Owner,
+    repo: Repo,
+    index: Index,
+    page: Page = 1,
+    limit: Limit = 50,
+) -> ListResult:
+    """List reviews on a pull request (paginated)."""
+    return do_list_pull_reviews(runtime.get_client(), owner, repo, index, page, limit)
 
-    @mcp.tool()
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def get_pull_review(owner: Owner, repo: Repo, index: Index, review_id: ReviewId) -> dict[str, Any]:
+    """Get a specific review on a pull request."""
+    return do_get_pull_review(runtime.get_client(), owner, repo, index, review_id)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_pull_review_comments(
+    owner: Owner,
+    repo: Repo,
+    index: Index,
+    review_id: ReviewId,
+    page: Page = 1,
+    limit: Limit = 50,
+) -> ListResult:
+    """List comments on a specific pull request review (paginated)."""
+    return do_list_pull_review_comments(
+        runtime.get_client(), owner, repo, index, review_id, page, limit
+    )
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_pull_files(
+    owner: Owner,
+    repo: Repo,
+    index: Index,
+    page: Page = 1,
+    limit: Limit = 50,
+) -> ListResult:
+    """List the files changed by a pull request (paginated)."""
+    return do_list_pull_files(runtime.get_client(), owner, repo, index, page, limit)
+
+
+@runtime.mcp.tool(annotations=runtime.READ_ONLY)
+def list_pull_commits(
+    owner: Owner,
+    repo: Repo,
+    index: Index,
+    page: Page = 1,
+    limit: Limit = 50,
+) -> ListResult:
+    """List the commits in a pull request (paginated)."""
+    return do_list_pull_commits(runtime.get_client(), owner, repo, index, page, limit)
+
+
+def _register_create_pull_request() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
     def create_pull_request(
-        owner: str, repo: str, title: str, head: str, base: str, body: str | None = None
+        owner: Owner,
+        repo: Repo,
+        title: str,
+        head: Branch,
+        base: Branch,
+        body: str | None = None,
     ) -> dict[str, Any]:
-        """Create a pull request. ``head`` is the source branch, ``base`` the target."""
-        logger.debug("create_pull_request", extra={"owner": owner, "repo": repo, "title": title, "head": head, "base": base})
-        return do_create_pull_request(get_client(), owner, repo, title, head, base, body)
+        """Create a pull request. ``head`` is the source, ``base`` the target."""
+        return do_create_pull_request(runtime.get_client(), owner, repo, title, head, base, body)
 
 
-_register_create_pull_request()
-
-
-def _register_update_pull_request():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "update_pull_request", "reason": "read_only_mode"})
-        return
-
-    @mcp.tool()
+def _register_update_pull_request() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
     def update_pull_request(
-        owner: str,
-        repo: str,
-        index: int,
+        owner: Owner,
+        repo: Repo,
+        index: Index,
         title: str | None = None,
         body: str | None = None,
-        state: str | None = None,
+        state: ItemState = None,
     ) -> dict[str, Any]:
         """Update a pull request's title, body, and/or state."""
-        logger.debug("update_pull_request", extra={"owner": owner, "repo": repo, "index": index})
-        return do_update_pull_request(get_client(), owner, repo, index, title, body, state)
+        return do_update_pull_request(runtime.get_client(), owner, repo, index, title, body, state)
 
 
-_register_update_pull_request()
-
-
-def _register_merge_pull_request():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "merge_pull_request", "reason": "read_only_mode"})
-        return
-
-    @mcp.tool()
+def _register_merge_pull_request() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_DESTRUCTIVE)
     def merge_pull_request(
-        owner: str, repo: str, index: int, method: str = "merge"
+        owner: Owner, repo: Repo, index: Index, method: str = "merge"
     ) -> dict[str, Any]:
-        """Merge a pull request. ``method`` in merge/rebase/rebase-merge/squash/fast-forward-only/manually-merged."""
-        logger.debug("merge_pull_request", extra={"owner": owner, "repo": repo, "index": index, "method": method})
-        return do_merge_pull_request(get_client(), owner, repo, index, method)
+        """Merge a pull request (merge, rebase, rebase-merge, squash, ...)."""
+        return do_merge_pull_request(runtime.get_client(), owner, repo, index, method)
 
 
-_register_merge_pull_request()
-
-
-@mcp.tool(annotations=READ_ONLY)
-def list_pull_reviews(owner: str, repo: str, index: int) -> dict[str, Any]:
-    """List reviews on a pull request."""
-    logger.debug("list_pull_reviews", extra={"owner": owner, "repo": repo, "index": index})
-    return do_list_pull_reviews(get_client(), owner, repo, index)
-
-
-@mcp.tool(annotations=READ_ONLY)
-def get_pull_review(owner: str, repo: str, index: int, review_id: int) -> dict[str, Any]:
-    """Get a specific review on a pull request."""
-    logger.debug("get_pull_review", extra={"owner": owner, "repo": repo, "index": index, "review_id": review_id})
-    return do_get_pull_review(get_client(), owner, repo, index, review_id)
-
-
-@mcp.tool(annotations=READ_ONLY)
-def list_pull_review_comments(
-    owner: str, repo: str, index: int, review_id: int
-) -> dict[str, Any]:
-    """List comments on a specific pull request review."""
-    logger.debug("list_pull_review_comments", extra={"owner": owner, "repo": repo, "index": index, "review_id": review_id})
-    return do_list_pull_review_comments(get_client(), owner, repo, index, review_id)
-
-
-def _register_create_pull_review():
-    if READ_ONLY_MODE:
-        logger.info("skipping_write_tool", extra={"tool": "create_pull_review", "reason": "read_only_mode"})
-        return
-
-    @mcp.tool()
+def _register_create_pull_review() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
     def create_pull_review(
-        owner: str,
-        repo: str,
-        index: int,
+        owner: Owner,
+        repo: Repo,
+        index: Index,
         event: str,
         body: str | None = None,
         comments: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Submit a pull request review. ``event`` in APPROVED/REQUEST_CHANGES/COMMENT."""
-        logger.debug("create_pull_review", extra={"owner": owner, "repo": repo, "index": index, "event": event})
-        return do_create_pull_review(get_client(), owner, repo, index, event, body, comments)
+        """Submit a review. ``event`` in APPROVED/REQUEST_CHANGES/COMMENT."""
+        return do_create_pull_review(
+            runtime.get_client(), owner, repo, index, event, body, comments
+        )
 
 
-_register_create_pull_review()
+_WRITE_REGISTRARS = (
+    _register_create_pull_request,
+    _register_update_pull_request,
+    _register_merge_pull_request,
+    _register_create_pull_review,
+)
+
+
+def register_writes() -> None:
+    """Register this domain's write tools (idempotency is handled centrally)."""
+    for register in _WRITE_REGISTRARS:
+        register()
+
+
+__all__ = [
+    "do_create_pull_request",
+    "do_create_pull_review",
+    "do_get_pull_request",
+    "do_get_pull_review",
+    "do_list_pull_commits",
+    "do_list_pull_files",
+    "do_list_pull_review_comments",
+    "do_list_pull_reviews",
+    "do_list_pull_requests",
+    "do_merge_pull_request",
+    "do_update_pull_request",
+    "get_pull_request",
+    "get_pull_review",
+    "list_pull_commits",
+    "list_pull_files",
+    "list_pull_requests",
+    "list_pull_review_comments",
+    "list_pull_reviews",
+    "register_writes",
+]

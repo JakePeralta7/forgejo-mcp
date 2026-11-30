@@ -1,5 +1,8 @@
+import dataclasses
+
 import pytest
 
+from forgejo_mcp import __version__
 from forgejo_mcp.server import Settings, env_bool, load_settings
 
 
@@ -18,7 +21,7 @@ class TestLoadSettings:
         assert s == Settings(
             url="https://codeberg.org",
             access_token="secret",
-            user_agent="forgejo-mcp/0.1.1",
+            user_agent=f"forgejo-mcp/{__version__}",
             timeout=30.0,
             tls_insecure=False,
         )
@@ -41,7 +44,7 @@ class TestLoadSettings:
 
     def test_blank_optional_user_agent_defaults(self):
         s = load_settings(base_env(FORGEJO_USER_AGENT="   "))
-        assert s.user_agent == "forgejo-mcp/0.1.1"
+        assert s.user_agent == f"forgejo-mcp/{__version__}"
 
     def test_missing_url_raises(self):
         with pytest.raises(RuntimeError, match="FORGEJO_URL"):
@@ -75,6 +78,25 @@ class TestLoadSettings:
         with pytest.raises(RuntimeError, match="FORGEJO_TIMEOUT"):
             load_settings(base_env(FORGEJO_TIMEOUT="0"))
 
+    def test_read_only_defaults_and_parses(self):
+        assert load_settings(base_env()).read_only is False
+        assert load_settings(base_env(FORGEJO_READ_ONLY="true")).read_only is True
+        assert load_settings(base_env(FORGEJO_READ_ONLY="0")).read_only is False
+
+    def test_max_rows(self):
+        assert load_settings(base_env()).max_rows == 100
+        assert load_settings(base_env(FORGEJO_MAX_ROWS="250")).max_rows == 250
+        assert load_settings(base_env(FORGEJO_MAX_ROWS="  7 ")).max_rows == 7
+
+    @pytest.mark.parametrize("value", ["0", "-1", "abc"])
+    def test_invalid_max_rows_raises(self, value):
+        with pytest.raises(RuntimeError, match="FORGEJO_MAX_ROWS"):
+            load_settings(base_env(FORGEJO_MAX_ROWS=value))
+
+    def test_access_token_is_not_in_repr(self):
+        settings = load_settings(base_env(FORGEJO_ACCESS_TOKEN="super-secret"))
+        assert "super-secret" not in repr(settings)
+
 
 class TestEnvBool:
     def test_unset_returns_default(self):
@@ -87,5 +109,5 @@ class TestEnvBool:
 
 def test_settings_frozen():
     s = load_settings(base_env())
-    with pytest.raises(Exception):
+    with pytest.raises(dataclasses.FrozenInstanceError):
         s.url = "other"  # type: ignore[misc]

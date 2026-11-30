@@ -1,6 +1,8 @@
-"""MCP server (stdio) for the Forgejo REST API."""
+"""forgejo-mcp: an MCP server (stdio) for the Forgejo REST API."""
 
+from __future__ import annotations
+
+from forgejo_mcp._version import __version__
 from forgejo_mcp.server import main
 
-__version__ = "0.1.1"
-__all__ = ["main"]
+__all__ = ["__version__", "main"]

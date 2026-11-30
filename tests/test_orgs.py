@@ -40,7 +40,7 @@ class TestOrgRepos:
         json_response(client, [{"name": "r"}], headers={"x-total-count": "1"})
         do_list_org_repos(client, "org", page=1, limit=20)
         kwargs = client.request.call_args.kwargs
-        assert kwargs["params"] == {"page": 1, "limit": 20}
+        assert kwargs["params"] == {"page": 1, "limit": 21}
         assert client.request.call_args.args[1] == "/orgs/org/repos"
 
 

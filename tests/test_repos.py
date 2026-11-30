@@ -19,6 +19,7 @@ from forgejo_mcp.helpers.repos import (
     do_list_repos,
     do_search_repos,
 )
+from forgejo_mcp.runtime import ForgejoMcpError
 from forgejo_mcp.server import forgejo_errors
 
 
@@ -53,7 +54,7 @@ class TestListRepos:
         result = do_list_repos(client, "owner", page=1, limit=25)
         assert result["total_count"] == 2
         kwargs = client.request.call_args.kwargs
-        assert kwargs["params"] == {"page": 1, "limit": 25}
+        assert kwargs["params"] == {"page": 1, "limit": 26}
 
 
 class TestSearchRepos:
@@ -150,7 +151,8 @@ class TestListRepoTopics:
 def test_error_wrapping():
     c = MagicMock()
     c.request.side_effect = __import__("httpx").HTTPStatusError(
-        "err", request=__import__("httpx").Request("GET", "http://x"),
+        "err",
+        request=__import__("httpx").Request("GET", "http://x"),
         response=__import__("httpx").Response(404, text="nope"),
     )
 
@@ -158,5 +160,5 @@ def test_error_wrapping():
     def f(client):
         return do_get_repo(client, "owner", "repo")
 
-    with pytest.raises(RuntimeError, match="404"):
+    with pytest.raises(ForgejoMcpError, match="404"):
         f(c)

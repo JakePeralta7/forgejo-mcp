@@ -1,5 +1,4 @@
 import base64
-
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,6 +13,7 @@ from forgejo_mcp.helpers.files import (
     do_list_repo_files,
     do_update_file,
 )
+from forgejo_mcp.runtime import ForgejoMcpError
 
 
 @pytest.fixture
@@ -35,8 +35,10 @@ def json_response(client, payload, headers=None, status=200):
 
 class TestGetFileContent:
     def test_utf8_text(self, client):
-        raw = "héllo".encode("utf-8")
-        json_response(client, {"content": base64.b64encode(raw).decode(), "encoding": "base64", "sha": "abc"})
+        raw = "héllo".encode()
+        json_response(
+            client, {"content": base64.b64encode(raw).decode(), "encoding": "base64", "sha": "abc"}
+        )
         result = do_get_file_content(client, "owner", "repo", "README.md", ref="main")
         assert result["encoding"] == "utf-8"
         assert result["text"] == "héllo"
@@ -46,7 +48,9 @@ class TestGetFileContent:
 
     def test_binary_base64(self, client):
         raw = bytes(range(256))
-        json_response(client, {"content": base64.b64encode(raw).decode(), "encoding": "base64", "sha": "abc"})
+        json_response(
+            client, {"content": base64.b64encode(raw).decode(), "encoding": "base64", "sha": "abc"}
+        )
         result = do_get_file_content(client, "owner", "repo", "blob.bin")
         assert result["encoding"] == "base64"
         assert base64.b64decode(result["base64"]) == raw
@@ -93,7 +97,9 @@ class TestCreateFile:
     def test_base64_flag_passes_through(self, client):
         json_response(client, {"content": {}}, status=201)
         raw = b"\x00\x01\xff"
-        do_create_file(client, "owner", "repo", "a.bin", base64.b64encode(raw).decode(), "msg", base64=True)
+        do_create_file(
+            client, "owner", "repo", "a.bin", base64.b64encode(raw).decode(), "msg", base64=True
+        )
         kwargs = client.request.call_args.kwargs
         assert kwargs["json"]["content"] == base64.b64encode(raw).decode()
 
@@ -129,14 +135,40 @@ class TestListRepoFiles:
     def test_root_default_branch(self, client):
         client.request.side_effect = [
             _resp({"default_branch": "main"}),
-            _resp({
-                "tree": [
-                    {"path": "README.md", "type": "blob", "sha": "sha1", "size": 100, "mode": "100644"},
-                    {"path": "src/main.py", "type": "blob", "sha": "sha2", "size": 200, "mode": "100644"},
-                    {"path": "src/utils.py", "type": "blob", "sha": "sha3", "size": 150, "mode": "100644"},
-                    {"path": "tests/test.py", "type": "blob", "sha": "sha4", "size": 300, "mode": "100644"},
-                ]
-            }),
+            _resp(
+                {
+                    "tree": [
+                        {
+                            "path": "README.md",
+                            "type": "blob",
+                            "sha": "sha1",
+                            "size": 100,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/main.py",
+                            "type": "blob",
+                            "sha": "sha2",
+                            "size": 200,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/utils.py",
+                            "type": "blob",
+                            "sha": "sha3",
+                            "size": 150,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "tests/test.py",
+                            "type": "blob",
+                            "sha": "sha4",
+                            "size": 300,
+                            "mode": "100644",
+                        },
+                    ]
+                }
+            ),
         ]
         result = do_list_repo_files(client, "owner", "repo")
         assert result["total_count"] == 4
@@ -145,15 +177,26 @@ class TestListRepoFiles:
         assert result["items"][0]["type"] == "blob"
         assert client.request.call_args_list[0].args[1] == "/repos/owner/repo"
         assert client.request.call_args_list[1].args[1] == "/repos/owner/repo/git/trees/main"
-        assert client.request.call_args_list[1].kwargs["params"] == {"recursive": "1", "per_page": 1000}
+        assert client.request.call_args_list[1].kwargs["params"] == {
+            "recursive": "1",
+            "per_page": 1000,
+        }
 
     def test_with_ref(self, client):
         client.request.side_effect = [
-            _resp({
-                "tree": [
-                    {"path": "README.md", "type": "blob", "sha": "sha1", "size": 100, "mode": "100644"},
-                ]
-            }),
+            _resp(
+                {
+                    "tree": [
+                        {
+                            "path": "README.md",
+                            "type": "blob",
+                            "sha": "sha1",
+                            "size": 100,
+                            "mode": "100644",
+                        },
+                    ]
+                }
+            ),
         ]
         result = do_list_repo_files(client, "owner", "repo", ref="v1.0.0")
         assert result["total_count"] == 1
@@ -162,14 +205,40 @@ class TestListRepoFiles:
     def test_path_filter(self, client):
         client.request.side_effect = [
             _resp({"default_branch": "main"}),
-            _resp({
-                "tree": [
-                    {"path": "README.md", "type": "blob", "sha": "sha1", "size": 100, "mode": "100644"},
-                    {"path": "src/main.py", "type": "blob", "sha": "sha2", "size": 200, "mode": "100644"},
-                    {"path": "src/utils.py", "type": "blob", "sha": "sha3", "size": 150, "mode": "100644"},
-                    {"path": "tests/test.py", "type": "blob", "sha": "sha4", "size": 300, "mode": "100644"},
-                ]
-            }),
+            _resp(
+                {
+                    "tree": [
+                        {
+                            "path": "README.md",
+                            "type": "blob",
+                            "sha": "sha1",
+                            "size": 100,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/main.py",
+                            "type": "blob",
+                            "sha": "sha2",
+                            "size": 200,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/utils.py",
+                            "type": "blob",
+                            "sha": "sha3",
+                            "size": 150,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "tests/test.py",
+                            "type": "blob",
+                            "sha": "sha4",
+                            "size": 300,
+                            "mode": "100644",
+                        },
+                    ]
+                }
+            ),
         ]
         result = do_list_repo_files(client, "owner", "repo", path="/src/")
         assert result["total_count"] == 2
@@ -179,12 +248,26 @@ class TestListRepoFiles:
     def test_path_without_trailing_slash(self, client):
         client.request.side_effect = [
             _resp({"default_branch": "main"}),
-            _resp({
-                "tree": [
-                    {"path": "src/main.py", "type": "blob", "sha": "sha2", "size": 200, "mode": "100644"},
-                    {"path": "src/utils.py", "type": "blob", "sha": "sha3", "size": 150, "mode": "100644"},
-                ]
-            }),
+            _resp(
+                {
+                    "tree": [
+                        {
+                            "path": "src/main.py",
+                            "type": "blob",
+                            "sha": "sha2",
+                            "size": 200,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/utils.py",
+                            "type": "blob",
+                            "sha": "sha3",
+                            "size": 150,
+                            "mode": "100644",
+                        },
+                    ]
+                }
+            ),
         ]
         result = do_list_repo_files(client, "owner", "repo", path="/src")
         assert result["total_count"] == 2
@@ -192,14 +275,40 @@ class TestListRepoFiles:
     def test_depth_zero(self, client):
         client.request.side_effect = [
             _resp({"default_branch": "main"}),
-            _resp({
-                "tree": [
-                    {"path": "README.md", "type": "blob", "sha": "sha1", "size": 100, "mode": "100644"},
-                    {"path": "src/main.py", "type": "blob", "sha": "sha2", "size": 200, "mode": "100644"},
-                    {"path": "src/utils.py", "type": "blob", "sha": "sha3", "size": 150, "mode": "100644"},
-                    {"path": "src/sub/deep.py", "type": "blob", "sha": "sha4", "size": 300, "mode": "100644"},
-                ]
-            }),
+            _resp(
+                {
+                    "tree": [
+                        {
+                            "path": "README.md",
+                            "type": "blob",
+                            "sha": "sha1",
+                            "size": 100,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/main.py",
+                            "type": "blob",
+                            "sha": "sha2",
+                            "size": 200,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/utils.py",
+                            "type": "blob",
+                            "sha": "sha3",
+                            "size": 150,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/sub/deep.py",
+                            "type": "blob",
+                            "sha": "sha4",
+                            "size": 300,
+                            "mode": "100644",
+                        },
+                    ]
+                }
+            ),
         ]
         result = do_list_repo_files(client, "owner", "repo", depth=0)
         assert result["total_count"] == 1
@@ -208,14 +317,40 @@ class TestListRepoFiles:
     def test_depth_one(self, client):
         client.request.side_effect = [
             _resp({"default_branch": "main"}),
-            _resp({
-                "tree": [
-                    {"path": "README.md", "type": "blob", "sha": "sha1", "size": 100, "mode": "100644"},
-                    {"path": "src/main.py", "type": "blob", "sha": "sha2", "size": 200, "mode": "100644"},
-                    {"path": "src/utils.py", "type": "blob", "sha": "sha3", "size": 150, "mode": "100644"},
-                    {"path": "src/sub/deep.py", "type": "blob", "sha": "sha4", "size": 300, "mode": "100644"},
-                ]
-            }),
+            _resp(
+                {
+                    "tree": [
+                        {
+                            "path": "README.md",
+                            "type": "blob",
+                            "sha": "sha1",
+                            "size": 100,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/main.py",
+                            "type": "blob",
+                            "sha": "sha2",
+                            "size": 200,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/utils.py",
+                            "type": "blob",
+                            "sha": "sha3",
+                            "size": 150,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/sub/deep.py",
+                            "type": "blob",
+                            "sha": "sha4",
+                            "size": 300,
+                            "mode": "100644",
+                        },
+                    ]
+                }
+            ),
         ]
         result = do_list_repo_files(client, "owner", "repo", depth=1)
         assert result["total_count"] == 3
@@ -225,14 +360,40 @@ class TestListRepoFiles:
     def test_depth_with_path(self, client):
         client.request.side_effect = [
             _resp({"default_branch": "main"}),
-            _resp({
-                "tree": [
-                    {"path": "src/main.py", "type": "blob", "sha": "sha2", "size": 200, "mode": "100644"},
-                    {"path": "src/utils.py", "type": "blob", "sha": "sha3", "size": 150, "mode": "100644"},
-                    {"path": "src/sub/deep.py", "type": "blob", "sha": "sha4", "size": 300, "mode": "100644"},
-                    {"path": "src/sub/nested/deeper.py", "type": "blob", "sha": "sha5", "size": 400, "mode": "100644"},
-                ]
-            }),
+            _resp(
+                {
+                    "tree": [
+                        {
+                            "path": "src/main.py",
+                            "type": "blob",
+                            "sha": "sha2",
+                            "size": 200,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/utils.py",
+                            "type": "blob",
+                            "sha": "sha3",
+                            "size": 150,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/sub/deep.py",
+                            "type": "blob",
+                            "sha": "sha4",
+                            "size": 300,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/sub/nested/deeper.py",
+                            "type": "blob",
+                            "sha": "sha5",
+                            "size": 400,
+                            "mode": "100644",
+                        },
+                    ]
+                }
+            ),
         ]
         result = do_list_repo_files(client, "owner", "repo", path="/src/", depth=1)
         assert result["total_count"] == 3
@@ -242,13 +403,33 @@ class TestListRepoFiles:
     def test_includes_directories(self, client):
         client.request.side_effect = [
             _resp({"default_branch": "main"}),
-            _resp({
-                "tree": [
-                    {"path": "src/main.py", "type": "blob", "sha": "sha1", "size": 100, "mode": "100644"},
-                    {"path": "src/", "type": "tree", "sha": "sha2", "size": 0, "mode": "040000"},
-                    {"path": "src/sub/", "type": "tree", "sha": "sha3", "size": 0, "mode": "040000"},
-                ]
-            }),
+            _resp(
+                {
+                    "tree": [
+                        {
+                            "path": "src/main.py",
+                            "type": "blob",
+                            "sha": "sha1",
+                            "size": 100,
+                            "mode": "100644",
+                        },
+                        {
+                            "path": "src/",
+                            "type": "tree",
+                            "sha": "sha2",
+                            "size": 0,
+                            "mode": "040000",
+                        },
+                        {
+                            "path": "src/sub/",
+                            "type": "tree",
+                            "sha": "sha3",
+                            "size": 0,
+                            "mode": "040000",
+                        },
+                    ]
+                }
+            ),
         ]
         result = do_list_repo_files(client, "owner", "repo")
         assert result["total_count"] == 3
@@ -265,9 +446,9 @@ class TestListRepoFiles:
         assert result["items"] == []
 
     def test_invalid_path_no_leading_slash(self, client):
-        with pytest.raises(RuntimeError, match=r"path: must start with '/' \(got 'src/'\)"):
+        with pytest.raises(ForgejoMcpError, match=r"path: must start with '/' \(got 'src/'\)"):
             do_list_repo_files(client, "owner", "repo", path="src/")
 
     def test_invalid_depth(self, client):
-        with pytest.raises(RuntimeError, match=r"depth: must be >= -1 \(got -2\)"):
+        with pytest.raises(ForgejoMcpError, match=r"depth: must be >= -1 \(got -2\)"):
             do_list_repo_files(client, "owner", "repo", depth=-2)

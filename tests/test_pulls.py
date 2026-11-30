@@ -4,13 +4,13 @@ import pytest
 
 import forgejo_mcp.server as server
 from forgejo_mcp.helpers.pulls import (
-    do_create_pull_review,
     do_create_pull_request,
-    do_get_pull_review,
+    do_create_pull_review,
     do_get_pull_request,
+    do_get_pull_review,
+    do_list_pull_requests,
     do_list_pull_review_comments,
     do_list_pull_reviews,
-    do_list_pull_requests,
     do_merge_pull_request,
     do_update_pull_request,
 )

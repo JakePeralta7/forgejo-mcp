@@ -1,78 +1,78 @@
-"""forgejo-mcp: an MCP server (stdio) for the Forgejo REST API.
+"""forgejo-mcp entrypoint: settings, wiring, logging and stdio startup.
 
-Configuration comes exclusively from environment variables; a single httpx
-client is created at startup. Domain helpers and tool registrations live in
-``forgejo_mcp.helpers.*`` and are imported here for side effects (registering
-tools on the shared ``mcp`` server).
+Configuration comes exclusively from environment variables; a single HTTP
+client serves the process. Read tools register at import; write tools register
+only after settings are loaded and only when the process is not read-only.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import uuid
-from collections.abc import Callable, Mapping
-from contextvars import ContextVar
-from dataclasses import dataclass
-from functools import wraps
-from typing import Any
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 
-import httpx
-from mcp.server import MCPServer
-from mcp.types import ToolAnnotations
-
-from forgejo_mcp.client import create_transport
+from forgejo_mcp import runtime
+from forgejo_mcp._version import __version__
+from forgejo_mcp.client import Client, create_transport
 
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
-READ_ONLY = ToolAnnotations(read_only_hint=True)
-
 _DEFAULT_TIMEOUT = 30.0
+_DEFAULT_MAX_ROWS = runtime.DEFAULT_MAX_ROWS
 
-_NAME = "forgejo-mcp"
-_VERSION = "0.1.1"
-
-# Correlation ID for request tracing
-correlation_id: ContextVar[str | None] = ContextVar("correlation_id", default=None)
-
-# Module logger
 logger = logging.getLogger(__name__)
-
-# Global read-only mode flag (set in main() after loading settings)
-READ_ONLY_MODE = False
 
 
 @dataclass(frozen=True)
 class Settings:
+    """Validated process configuration."""
+
     url: str
-    access_token: str
+    access_token: str = field(repr=False)
     user_agent: str
     timeout: float
     tls_insecure: bool
     read_only: bool = False
+    max_rows: int = _DEFAULT_MAX_ROWS
 
 
 def env_bool(name: str, env: Mapping[str, str], default: bool) -> bool:
+    """Parse a boolean environment variable, failing closed on bad input."""
     raw = env.get(name)
-    if raw is None or raw.strip() == "":
+    if raw is None or not raw.strip():
         return default
     value = raw.strip().lower()
     if value in _TRUE:
         return True
     if value in _FALSE:
         return False
-    raise RuntimeError(f"Invalid boolean for {name}: {raw!r} (use true/false/1/0)")
+    raise RuntimeError(f"Invalid boolean for {name}: {raw!r} (use true/false/1/0/yes/no/on/off)")
+
+
+def _env_int(name: str, raw: str, *, minimum: int) -> int:
+    try:
+        value = int(raw)
+    except ValueError:
+        raise RuntimeError(f"Invalid {name}: {raw!r}") from None
+    if value < minimum:
+        raise RuntimeError(f"{name} must be >= {minimum}: {value!r}")
+    return value
 
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
+    """Load and validate settings from a mapping (defaults to ``os.environ``)."""
     env = os.environ if env is None else env
+
     url = env.get("FORGEJO_URL", "").strip()
     access_token = env.get("FORGEJO_ACCESS_TOKEN", "").strip()
     if not url:
         raise RuntimeError("FORGEJO_URL is required")
     if not access_token:
         raise RuntimeError("FORGEJO_ACCESS_TOKEN is required")
+
     timeout_raw = env.get("FORGEJO_TIMEOUT", "").strip()
     try:
         timeout = float(timeout_raw) if timeout_raw else _DEFAULT_TIMEOUT
@@ -80,18 +80,27 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         raise RuntimeError(f"Invalid FORGEJO_TIMEOUT: {timeout_raw!r}") from None
     if timeout <= 0:
         raise RuntimeError(f"FORGEJO_TIMEOUT must be positive: {timeout!r}")
+
+    max_rows_raw = env.get("FORGEJO_MAX_ROWS", "").strip()
+    max_rows = (
+        _env_int("FORGEJO_MAX_ROWS", max_rows_raw, minimum=1) if max_rows_raw else _DEFAULT_MAX_ROWS
+    )
+
     return Settings(
         url=url.rstrip("/"),
         access_token=access_token,
-        user_agent=env.get("FORGEJO_USER_AGENT", "").strip() or f"{_NAME}/{_VERSION}",
+        user_agent=env.get("FORGEJO_USER_AGENT", "").strip() or f"forgejo-mcp/{__version__}",
         timeout=timeout,
         tls_insecure=env_bool("FORGEJO_TLS_INSECURE", env, False),
         read_only=env_bool("FORGEJO_READ_ONLY", env, False),
+        max_rows=max_rows,
     )
 
 
-def create_client(settings: Settings) -> httpx.Client:
-    return httpx.Client(
+def create_client(settings: Settings) -> Client:
+    """Build the production HTTP client from validated settings."""
+    verify = not settings.tls_insecure
+    return Client(
         base_url=f"{settings.url}/api/v1",
         headers={
             "Authorization": f"token {settings.access_token}",
@@ -99,116 +108,74 @@ def create_client(settings: Settings) -> httpx.Client:
             "Accept": "application/json",
         },
         timeout=settings.timeout,
-        verify=not settings.tls_insecure,
-        transport=create_transport(),
+        verify=verify,
+        transport=create_transport(verify=verify),
     )
 
 
-_client: httpx.Client | None = None
+def register_helpers(read_only: bool) -> None:
+    """Apply runtime flags and register write tools unless read-only.
+
+    Read tools register when ``forgejo_mcp.helpers`` is imported. This function
+    is deliberately separate from module import so ``FORGEJO_READ_ONLY`` takes
+    effect before any write tool reaches the MCP registry.
+    """
+    runtime.set_read_only(read_only)
+    if not read_only:
+        from forgejo_mcp import helpers
+
+        helpers.register_writes()
 
 
-def set_client(client: httpx.Client | None) -> None:
-    global _client
-    _client = client
-
-
-def get_client() -> httpx.Client:
-    global _client
-    if _client is None:
-        _client = create_client(load_settings())
-    return _client
-
-
-def new_correlation_id() -> str:
-    """Generate a new correlation ID for request tracing."""
-    return uuid.uuid4().hex[:12]
-
-
-def set_correlation_id(cid: str | None = None) -> str:
-    """Set and return a correlation ID (generates new if not provided)."""
-    cid = cid or new_correlation_id()
-    correlation_id.set(cid)
-    return cid
-
-
-def get_correlation_id() -> str | None:
-    """Get the current correlation ID."""
-    return correlation_id.get()
-
-
-def forgejo_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
-    """Convert httpx/network/validation errors into RuntimeError (MCP isError)."""
-
-    @wraps(fn)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        cid = set_correlation_id()
-        logger.debug("tool_call_start", extra={"correlation_id": cid, "tool": fn.__name__, "args": _safe_args(args, kwargs)})
-        try:
-            result = fn(*args, **kwargs)
-            logger.debug("tool_call_end", extra={"correlation_id": cid, "tool": fn.__name__, "success": True})
-            return result
-        except httpx.HTTPStatusError as exc:
-            status = exc.response.status_code
-            try:
-                detail = exc.response.json()
-                message = detail.get("message") if isinstance(detail, dict) else None
-            except (ValueError, AttributeError):
-                message = None
-            text = message or exc.response.text.strip() or exc.__class__.__name__
-            logger.error("tool_call_error", extra={"correlation_id": cid, "tool": fn.__name__, "error": f"HTTP {status}: {text}"})
-            raise RuntimeError(f"HTTP {status}: {text}") from exc
-        except (httpx.TransportError, httpx.HTTPError, OSError) as exc:
-            logger.error("tool_call_error", extra={"correlation_id": cid, "tool": fn.__name__, "error": str(exc)})
-            raise RuntimeError(str(exc).strip() or exc.__class__.__name__) from exc
-        except ValueError as exc:
-            logger.error("tool_call_error", extra={"correlation_id": cid, "tool": fn.__name__, "error": str(exc)})
-            raise RuntimeError(str(exc).strip() or exc.__class__.__name__) from exc
-
-    return wrapper
-
-
-def _safe_args(args: tuple, kwargs: dict) -> dict:
-    """Return a safe representation of args for logging (redact sensitive data)."""
-    safe = {}
-    for i, arg in enumerate(args):
-        if isinstance(arg, str) and ("token" in arg.lower() or "secret" in arg.lower() or "password" in arg.lower()):
-            safe[f"arg_{i}"] = "[REDACTED]"
-        else:
-            safe[f"arg_{i}"] = str(arg)[:200]
-    for k, v in kwargs.items():
-        if "token" in k.lower() or "secret" in k.lower() or "password" in k.lower():
-            safe[k] = "[REDACTED]"
-        else:
-            safe[k] = str(v)[:200]
-    return safe
-
-
-mcp = MCPServer(_NAME)
-
-
-# Import domain modules for their `@mcp.tool` registration side effects.
-# (Order matters only for readability; each module imports `mcp` and `get_client`
-#  from this server module.)
-from forgejo_mcp.helpers import actions, files, issues, orgs, pulls, repos, user  # noqa: E402,F401
-
-
-def main() -> None:
-    global _client, READ_ONLY_MODE
-    settings = load_settings()
-    READ_ONLY_MODE = settings.read_only
-    
-    # Configure logging to stderr (never stdout for stdio transport)
+def _configure_logging() -> None:
+    handler = logging.StreamHandler(sys.stderr)
+    handler.addFilter(runtime._CorrelationFilter())
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s [%(correlation_id)s] %(message)s",
-        handlers=[logging.StreamHandler()],
+        handlers=[handler],
     )
-    
-    logger.info("server_start", extra={"correlation_id": "init", "read_only": READ_ONLY_MODE, "version": _VERSION})
-    
-    _client = create_client(settings)
-    mcp.run(transport="stdio")
 
+
+def main() -> None:
+    """Wire the client and run the stdio MCP server."""
+    settings = load_settings()
+    runtime.set_read_only(settings.read_only)
+    runtime.set_max_rows(settings.max_rows)
+    _configure_logging()
+
+    runtime.set_client(create_client(settings))
+    register_helpers(settings.read_only)
+
+    logger.info(
+        "server_start",
+        extra={
+            "correlation_id": "init",
+            "version": __version__,
+            "read_only": settings.read_only,
+            "max_rows": settings.max_rows,
+        },
+    )
+    runtime.mcp.run(transport="stdio")
+
+
+# Importing the helper package registers every read tool (and defines the
+# write-tool registration functions). It imports ``runtime``, not this module,
+# so there is no import cycle.
+from forgejo_mcp import helpers  # noqa: E402,F401
+
+# Backwards-compatible re-exports for tests and integrations written against the
+# original single-module layout.
+from forgejo_mcp.runtime import (  # noqa: E402,F401
+    READ_ONLY,
+    WRITE_DESTRUCTIVE,
+    WRITE_SAFE,
+    ForgejoMcpError,
+    forgejo_errors,
+    get_client,
+    mcp,
+    set_client,
+)
 
 if __name__ == "__main__":
     main()
