@@ -122,6 +122,22 @@ class TestDeleteFile:
         assert args[1] == "/repos/owner/repo/contents/a.txt"
         assert kwargs["json"]["sha"] == "abc"
 
+    def test_resolves_missing_sha(self, client):
+        client.request.side_effect = [
+            _resp({"sha": "resolved"}, status=200),
+            _resp({}, status=200),
+        ]
+        result = do_delete_file(client, "owner", "repo", "a.txt", "msg", branch="main")
+        assert result == {"deleted": True, "status": 200}
+        metadata_call, delete_call = client.request.call_args_list
+        assert metadata_call.args[1] == "/repos/owner/repo/contents/a.txt"
+        assert metadata_call.kwargs["params"] == {"ref": "main"}
+        assert delete_call.kwargs["json"] == {
+            "message": "msg",
+            "branch": "main",
+            "sha": "resolved",
+        }
+
 
 def _resp(payload, headers=None, status=200):
     r = MagicMock()

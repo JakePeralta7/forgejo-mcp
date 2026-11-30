@@ -6,8 +6,8 @@ from typing import Any
 
 from forgejo_mcp import runtime
 from forgejo_mcp.client import Client
-from forgejo_mcp.helpers._shared import deleted, one, paged, write
-from forgejo_mcp.results import DeletedResult, ListResult
+from forgejo_mcp.helpers._shared import deleted, one, paged, write, write_labels
+from forgejo_mcp.results import DeletedResult, LabelsResult, ListResult
 from forgejo_mcp.schema import (
     CommentId,
     Confirm,
@@ -179,8 +179,8 @@ def do_delete_issue_comment(
 @runtime.forgejo_errors
 def do_add_issue_labels(
     client: Client, owner: str, repo: str, index: int, labels: list[int]
-) -> Any:
-    return write(
+) -> LabelsResult:
+    return write_labels(
         client,
         "POST",
         f"/repos/{owner}/{repo}/issues/{index}/labels",
@@ -191,8 +191,8 @@ def do_add_issue_labels(
 @runtime.forgejo_errors
 def do_replace_issue_labels(
     client: Client, owner: str, repo: str, index: int, labels: list[int]
-) -> Any:
-    return write(
+) -> LabelsResult:
+    return write_labels(
         client,
         "PUT",
         f"/repos/{owner}/{repo}/issues/{index}/labels",
@@ -335,7 +335,7 @@ def _register_add_issue_labels() -> None:
     @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
     def add_issue_labels(
         owner: Owner, repo: Repo, index: Index, labels: LabelIdList
-    ) -> dict[str, Any]:
+    ) -> LabelsResult:
         """Add label IDs to an issue without removing existing labels."""
         return do_add_issue_labels(runtime.get_client(), owner, repo, index, labels)
 
@@ -344,7 +344,7 @@ def _register_replace_issue_labels() -> None:
     @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
     def replace_issue_labels(
         owner: Owner, repo: Repo, index: Index, labels: LabelIdList
-    ) -> dict[str, Any]:
+    ) -> LabelsResult:
         """Replace all labels on an issue with the supplied label IDs."""
         return do_replace_issue_labels(runtime.get_client(), owner, repo, index, labels)
 

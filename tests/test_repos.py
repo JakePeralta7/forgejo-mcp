@@ -18,6 +18,7 @@ from forgejo_mcp.helpers.repos import (
     do_list_repo_topics,
     do_list_repos,
     do_search_repos,
+    do_update_repo_topics,
 )
 from forgejo_mcp.runtime import ForgejoMcpError
 from forgejo_mcp.server import forgejo_errors
@@ -84,6 +85,7 @@ class TestForkRepo:
         args, kwargs = client.request.call_args
         assert args[0] == "POST"
         assert args[1] == "/repos/owner/repo/forks"
+        assert kwargs["json"] == {}
 
 
 class TestDeleteRepo:
@@ -146,6 +148,17 @@ class TestListRepoTopics:
         json_response(client, {"topics": ["go", "mcp"]})
         result = do_list_repo_topics(client, "owner", "repo")
         assert result == {"topics": ["go", "mcp"]}
+
+
+class TestUpdateRepoTopics:
+    def test_echoes_topics(self, client):
+        json_response(client, {}, status=204)
+        result = do_update_repo_topics(client, "owner", "repo", ["go", "mcp"])
+        assert result == {"topics": ["go", "mcp"], "status": 204}
+        args, kwargs = client.request.call_args
+        assert args[0] == "PUT"
+        assert args[1] == "/repos/owner/repo/topics"
+        assert kwargs["json"] == {"topics": ["go", "mcp"]}
 
 
 def test_error_wrapping():

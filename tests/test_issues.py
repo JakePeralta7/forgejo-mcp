@@ -4,6 +4,7 @@ import pytest
 
 import forgejo_mcp.server as server
 from forgejo_mcp.helpers.issues import (
+    do_add_issue_labels,
     do_create_issue,
     do_create_issue_comment,
     do_delete_issue_comment,
@@ -11,6 +12,7 @@ from forgejo_mcp.helpers.issues import (
     do_get_issue,
     do_list_issue_comments,
     do_list_issues,
+    do_replace_issue_labels,
     do_update_issue,
 )
 
@@ -99,3 +101,22 @@ class TestComments:
         assert result["deleted"] is True
         assert client.request.call_args.args[0] == "DELETE"
         assert client.request.call_args.args[1] == "/repos/owner/repo/issues/comments/9"
+
+
+class TestIssueLabels:
+    def test_add_returns_labels(self, client):
+        json_response(client, [{"id": 5, "name": "bug"}])
+        result = do_add_issue_labels(client, "owner", "repo", 1, [5])
+        assert result == {"labels": [{"id": 5, "name": "bug"}], "status": 200}
+        args, kwargs = client.request.call_args
+        assert args[0] == "POST"
+        assert args[1] == "/repos/owner/repo/issues/1/labels"
+        assert kwargs["json"] == {"labels": [5]}
+
+    def test_replace_returns_labels(self, client):
+        json_response(client, [{"id": 7, "name": "enh"}])
+        result = do_replace_issue_labels(client, "owner", "repo", 1, [7])
+        assert result["labels"][0]["name"] == "enh"
+        args, kwargs = client.request.call_args
+        assert args[0] == "PUT"
+        assert kwargs["json"] == {"labels": [7]}

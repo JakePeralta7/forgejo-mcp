@@ -7,6 +7,7 @@ from forgejo_mcp.helpers.actions import (
     do_dispatch_workflow,
     do_get_workflow_run,
     do_list_workflow_runs,
+    do_list_workflows,
 )
 
 
@@ -62,3 +63,64 @@ class TestDispatchWorkflow:
         assert args[0] == "POST"
         assert args[1] == "/repos/owner/repo/actions/workflows/ci.yml/dispatches"
         assert kwargs["json"] == {"ref": "main", "inputs": {"key": "v"}}
+
+
+class TestListWorkflows:
+    def test_tree_derived(self, client):
+        client.request.side_effect = [
+            _resp({"default_branch": "main"}),
+            _resp(
+                {
+                    "tree": [
+                        {
+                            "path": ".forgejo/workflows/ci.yml",
+                            "type": "blob",
+                            "sha": "a",
+                            "size": 10,
+                        },
+                        {
+                            "path": ".github/workflows/release.yaml",
+                            "type": "blob",
+                            "sha": "b",
+                            "size": 20,
+                        },
+                        {"path": "README.md", "type": "blob", "sha": "c", "size": 1},
+                        {"path": ".forgejo/workflows", "type": "tree", "sha": "d"},
+                    ]
+                }
+            ),
+        ]
+        result = do_list_workflows(client, "owner", "repo", page=1, limit=10)
+        assert result["total_count"] == 2
+        assert [row["name"] for row in result["items"]] == ["ci.yml", "release.yaml"]
+        first, second = client.request.call_args_list
+        assert first.args[1] == "/repos/owner/repo"
+        assert second.args[1] == "/repos/owner/repo/git/trees/main"
+        assert second.kwargs["params"] == {"recursive": "1", "per_page": 1000}
+
+    def test_paginates_locally(self, client):
+        tree = [
+            {
+                "path": f".forgejo/workflows/w{i}.yml",
+                "type": "blob",
+                "sha": str(i),
+                "size": 1,
+            }
+            for i in range(3)
+        ]
+        client.request.side_effect = [
+            _resp({"default_branch": "main"}),
+            _resp({"tree": tree}),
+        ]
+        result = do_list_workflows(client, "owner", "repo", page=2, limit=2)
+        assert result["returned_count"] == 1
+        assert result["has_more"] is False
+        assert result["next_page"] is None
+
+
+def _resp(payload, status=200):
+    resp = MagicMock()
+    resp.json.return_value = payload
+    resp.status_code = status
+    resp.headers = {}
+    return resp

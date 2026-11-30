@@ -79,7 +79,7 @@ def do_update_repo(
 
 @runtime.forgejo_errors
 def do_fork_repo(client: Client, owner: str, repo: str) -> dict[str, Any]:
-    return write(client, "POST", f"/repos/{owner}/{repo}/forks")
+    return write(client, "POST", f"/repos/{owner}/{repo}/forks", json={})
 
 
 @runtime.forgejo_errors
@@ -177,12 +177,13 @@ def do_list_repo_topics(client: Client, owner: str, repo: str) -> dict[str, Any]
 def do_update_repo_topics(
     client: Client, owner: str, repo: str, topics: list[str]
 ) -> dict[str, Any]:
-    return write(
+    result = write(
         client,
         "PUT",
         f"/repos/{owner}/{repo}/topics",
         json={"topics": topics},
     )
+    return {"topics": topics, "status": result["status"]}
 
 
 @runtime.forgejo_errors

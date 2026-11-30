@@ -227,11 +227,25 @@ def do_delete_file(
     branch: str | None = None,
     sha: str | None = None,
 ) -> DeletedResult:
-    body: dict[str, Any] = {"message": message}
+    if sha is None:
+        params = {"ref": branch} if branch else None
+        metadata = one(
+            client,
+            "GET",
+            f"/repos/{owner}/{repo}/contents/{filepath}",
+            params=params,
+        )
+        resolved = metadata.get("sha")
+        if not isinstance(resolved, str) or not resolved:
+            raise runtime.ForgejoMcpError(
+                "INVALID_INPUT",
+                f"delete_file: could not resolve a blob SHA for {filepath!r}",
+            )
+        sha = resolved
+
+    body: dict[str, Any] = {"message": message, "sha": sha}
     if branch:
         body["branch"] = branch
-    if sha:
-        body["sha"] = sha
     return deleted(
         client,
         "DELETE",
@@ -360,7 +374,7 @@ def _register_delete_file() -> None:
         sha: Sha | None = None,
         confirm: Confirm = False,
     ) -> DeletedResult:
-        """Delete a file (requires confirm=true)."""
+        """Delete a file (requires confirm=true); SHA is resolved when omitted."""
         runtime.require_confirm(confirm, "delete_file")
         return do_delete_file(runtime.get_client(), owner, repo, filepath, message, branch, sha)
 

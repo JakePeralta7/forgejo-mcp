@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from forgejo_mcp.client import Client, json_body, list_page, request
-from forgejo_mcp.results import DeletedResult, ListResult, SuccessResult
+from forgejo_mcp.results import DeletedResult, LabelsResult, ListResult, SuccessResult
 
 
 def paged(
@@ -82,4 +82,23 @@ def success(
     return {"success": True, "status": resp.status_code}
 
 
-__all__ = ["deleted", "one", "paged", "success", "write"]
+def write_labels(
+    client: Client,
+    method: str,
+    path: str,
+    *,
+    json: dict[str, Any] | None = None,
+) -> LabelsResult:
+    """Perform a label mutation and normalize its array body into an envelope."""
+    resp = request(client, method, path, json=json)
+    payload: Any = resp.json() if resp.content else []
+    if isinstance(payload, list):
+        labels = payload
+    elif isinstance(payload, dict):
+        labels = payload.get("labels") or payload.get("items") or []
+    else:
+        labels = []
+    return {"labels": labels, "status": resp.status_code}
+
+
+__all__ = ["deleted", "one", "paged", "success", "write", "write_labels"]

@@ -51,6 +51,13 @@ class FileContentResult(TypedDict, total=False):
     base64: str
 
 
+class LabelsResult(TypedDict):
+    """Envelope for label mutation calls that return the affected labels."""
+
+    labels: list[dict[str, Any]]
+    status: int
+
+
 def list_result(
     rows: list[dict[str, Any]],
     *,
@@ -76,6 +83,7 @@ __all__ = [
     "DeletedResult",
     "DispatchedResult",
     "FileContentResult",
+    "LabelsResult",
     "ListResult",
     "SuccessResult",
     "list_result",

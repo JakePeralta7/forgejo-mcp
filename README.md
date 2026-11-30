@@ -122,7 +122,7 @@ tokens, passwords and file contents are never logged.
 | `list_repo_files(owner, repo, path, depth, ref)` | List repository files |
 | `create_file(owner, repo, filepath, content, message, branch, base64)` | Create a file |
 | `update_file(owner, repo, filepath, content, message, branch, sha, base64)` | Update a file |
-| `delete_file(owner, repo, filepath, message, branch, sha, confirm)` | Delete a file |
+| `delete_file(owner, repo, filepath, message, branch, sha, confirm)` | Delete a file (resolves the blob SHA when `sha` is omitted) |
 
 ### Issues
 | Tool | Description |
@@ -159,7 +159,7 @@ tokens, passwords and file contents are never logged.
 | --- | --- |
 | `list_workflow_runs(owner, repo, status, event, page, limit)` | List workflow runs |
 | `get_workflow_run(owner, repo, run_id)` | Get a workflow run |
-| `list_workflows(owner, repo, page, limit)` | List a repo's workflows |
+| `list_workflows(owner, repo, page, limit)` | List workflow files under `.forgejo/`, `.gitea/` or `.github/workflows` (tree-derived) |
 | `list_workflow_jobs(owner, repo, run_id, page, limit)` | List jobs of a workflow run |
 | `dispatch_workflow(owner, repo, workflow_id, ref, inputs)` | Trigger `workflow_dispatch` |
 

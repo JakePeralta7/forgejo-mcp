@@ -5,10 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from forgejo_mcp import runtime
-from forgejo_mcp.client import Client, request
+from forgejo_mcp.client import Client, request, validate_page
 from forgejo_mcp.helpers._shared import one, paged
-from forgejo_mcp.results import DispatchedResult, ListResult
+from forgejo_mcp.results import DispatchedResult, ListResult, list_result
 from forgejo_mcp.schema import Branch, Limit, Owner, Page, Repo, RunId, WorkflowId
+
+_WORKFLOW_DIRS = (".forgejo/workflows/", ".gitea/workflows/", ".github/workflows/")
+_WORKFLOW_SUFFIXES = (".yml", ".yaml")
 
 
 @runtime.forgejo_errors
@@ -46,13 +49,49 @@ def do_get_workflow_run(client: Client, owner: str, repo: str, run_id: int) -> d
 def do_list_workflows(
     client: Client, owner: str, repo: str, page: int = 1, limit: int = 50
 ) -> ListResult:
-    return paged(
+    """List workflow files from the Git tree.
+
+    Forgejo exposes no ``GET /actions/workflows`` endpoint, so derive the list
+    from the default branch and synthesize ``{name, path, sha, size, type}``
+    rows, paginated locally.
+    """
+    page, limit = validate_page(page, limit)
+    repo_info = one(client, "GET", f"/repos/{owner}/{repo}")
+    ref = repo_info.get("default_branch") or "main"
+    tree = one(
         client,
         "GET",
-        f"/repos/{owner}/{repo}/actions/workflows",
+        f"/repos/{owner}/{repo}/git/trees/{ref}",
+        params={"recursive": "1", "per_page": 1000},
+    )
+
+    rows: list[dict[str, Any]] = []
+    for entry in tree.get("tree", []):
+        if entry.get("type") != "blob":
+            continue
+        path = entry.get("path", "")
+        if not path.endswith(_WORKFLOW_SUFFIXES):
+            continue
+        if not any(path.startswith(directory) for directory in _WORKFLOW_DIRS):
+            continue
+        rows.append(
+            {
+                "name": path.rsplit("/", 1)[-1],
+                "path": path,
+                "sha": entry.get("sha"),
+                "size": entry.get("size"),
+                "type": "workflow",
+            }
+        )
+    rows.sort(key=lambda row: row["path"])
+
+    start = (page - 1) * limit
+    return list_result(
+        rows[start : start + limit + 1],
         page=page,
         limit=limit,
-        items_key="workflows",
+        total_count=len(rows),
+        query_id=runtime.current_query_id() or runtime.new_correlation_id(),
     )
 
 
@@ -117,7 +156,7 @@ def get_workflow_run(owner: Owner, repo: Repo, run_id: RunId) -> dict[str, Any]:
 
 @runtime.mcp.tool(annotations=runtime.READ_ONLY)
 def list_workflows(owner: Owner, repo: Repo, page: Page = 1, limit: Limit = 50) -> ListResult:
-    """List the workflows defined in a repository (paginated)."""
+    """List workflow files under the repo's workflow directories (paginated)."""
     return do_list_workflows(runtime.get_client(), owner, repo, page, limit)
 
 

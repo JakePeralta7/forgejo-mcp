@@ -56,7 +56,7 @@ def do_mark_notifications_read(client: Client) -> dict[str, Any]:
 
 @runtime.forgejo_errors
 def do_mark_notification_thread_read(client: Client, thread_id: int) -> SuccessResult:
-    return success(client, "PUT", f"/notifications/threads/{thread_id}")
+    return success(client, "PATCH", f"/notifications/threads/{thread_id}")
 
 
 @runtime.mcp.tool(annotations=runtime.READ_ONLY)

@@ -67,6 +67,13 @@ Guidance for AI agents working on the forgejo-mcp codebase.
 - Branch names are interpolated into the path, so prefer names without `/` in
   fixtures.
 - Updates use `PATCH`; file content is base64-encoded by the helper.
+- Mutations with no payload still send `json={}`; Forgejo rejects a bodyless
+  `POST` with `422: []: Empty Content-Type`.
+- Forgejo exposes no Actions "list workflows" endpoint. `list_workflows`
+  derives rows from the default-branch Git tree under `.forgejo/workflows/`,
+  `.gitea/workflows/` and `.github/workflows/`.
+- `delete_file` resolves the current blob SHA when the caller omits `sha`.
+  Notification thread reads use `PATCH /notifications/threads/{id}`.
 
 ## Tool conventions
 
