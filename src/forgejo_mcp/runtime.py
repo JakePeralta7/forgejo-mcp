@@ -197,7 +197,7 @@ def _safe_args(
 ) -> dict[str, Any]:
     """Build a log-safe argument summary; secrets and file data are hidden."""
     try:
-        bound = inspect.signature(fn).bind_partial(*args, **kwargs).arguments
+        bound: dict[Any, Any] = inspect.signature(fn).bind_partial(*args, **kwargs).arguments
     except TypeError:
         bound = dict(enumerate(args)) | kwargs
 
@@ -253,7 +253,7 @@ def forgejo_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
         )
         try:
             result = fn(*args, **kwargs)
-        except (ForgejoMcpError, ToolError):
+        except ForgejoMcpError, ToolError:
             logger.error(
                 "tool_call_error",
                 extra={"correlation_id": cid, "tool": fn.__name__},
