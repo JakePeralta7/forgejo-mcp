@@ -157,6 +157,27 @@ def test_read_only_import_registers_only_read_tools() -> None:
     assert int(result.stdout.strip()) == len(READ_TOOLS)
 
 
+def test_fresh_import_defaults_to_read_only_and_blocks_writes() -> None:
+    code = (
+        "from forgejo_mcp import runtime\n"
+        "print(runtime.READ_ONLY_MODE)\n"
+        "try:\n"
+        "    runtime.ensure_writes_allowed()\n"
+        "except Exception as exc:\n"
+        "    print(getattr(exc, 'code', type(exc).__name__))\n"
+        "else:\n"
+        "    print('ALLOWED')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip().splitlines() == ["True", "READ_ONLY"]
+
+
 def test_readme_documents_every_tool() -> None:
     documented = set(re.findall(r"^\|\s+`([a-z0-9_]+)\(", README, re.MULTILINE))
     assert documented == EXPECTED_TOOLS
@@ -320,6 +341,6 @@ def test_boot_check_with_env_example() -> None:
     env = dict(re.findall(r"^([A-Z][A-Z0-9_]*)=(.*)$", ENV_EXAMPLE, re.MULTILINE))
     settings = server.load_settings(env)
     assert settings.url == "https://codeberg.org"
-    assert settings.read_only is False
+    assert settings.read_only is True
     assert settings.max_rows == 100
     assert settings.user_agent.startswith("forgejo-mcp/")

@@ -84,8 +84,9 @@ class TestLoadSettings:
             load_settings(base_env(FORGEJO_TIMEOUT=value))
 
     def test_read_only_defaults_and_parses(self):
-        assert load_settings(base_env()).read_only is False
+        assert load_settings(base_env()).read_only is True
         assert load_settings(base_env(FORGEJO_READ_ONLY="true")).read_only is True
+        assert load_settings(base_env(FORGEJO_READ_ONLY="false")).read_only is False
         assert load_settings(base_env(FORGEJO_READ_ONLY="0")).read_only is False
 
     def test_max_rows(self):

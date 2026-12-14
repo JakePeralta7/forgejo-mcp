@@ -26,7 +26,7 @@ environment variables only. Built on the official
 | `FORGEJO_USER_AGENT`      | no       | `forgejo-mcp/<version>` | HTTP `User-Agent` header                                           |
 | `FORGEJO_TIMEOUT`         | no       | `30`                    | HTTP request timeout, seconds                                      |
 | `FORGEJO_TLS_INSECURE`    | no       | `false`                 | `true` disables TLS certificate verification (self-signed)         |
-| `FORGEJO_READ_ONLY`       | no       | `false`                 | `true` does not register any write tool                            |
+| `FORGEJO_READ_ONLY`       | no       | `true`                  | `true` does not register any write tool (default); set `false` to enable writes |
 | `FORGEJO_MAX_ROWS`        | no       | `100`                   | Hard cap on rows returned by a paginated list tool                 |
 
 Missing `FORGEJO_URL`/`FORGEJO_ACCESS_TOKEN` or an invalid value aborts startup

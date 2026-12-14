@@ -36,7 +36,7 @@ class Settings:
     user_agent: str
     timeout: float
     tls_insecure: bool
-    read_only: bool = False
+    read_only: bool = True
     max_rows: int = _DEFAULT_MAX_ROWS
 
 
@@ -93,7 +93,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         user_agent=env.get("FORGEJO_USER_AGENT", "").strip() or f"forgejo-mcp/{__version__}",
         timeout=timeout,
         tls_insecure=env_bool("FORGEJO_TLS_INSECURE", env, False),
-        read_only=env_bool("FORGEJO_READ_ONLY", env, False),
+        read_only=env_bool("FORGEJO_READ_ONLY", env, True),
         max_rows=max_rows,
     )
 

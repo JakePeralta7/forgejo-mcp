@@ -72,7 +72,7 @@ correlation_id: ContextVar[str | None] = ContextVar("correlation_id", default=No
 
 # Set in ``server.main`` from settings; also consulted by ``client.request`` as
 # defense in depth if a write helper is reached directly.
-READ_ONLY_MODE = False
+READ_ONLY_MODE = True
 MAX_ROWS = DEFAULT_MAX_ROWS
 
 _client: httpx.Client | None = None
@@ -144,7 +144,7 @@ def ensure_writes_allowed() -> None:
     if READ_ONLY_MODE:
         raise ForgejoMcpError(
             "READ_ONLY",
-            "write operations are disabled; unset FORGEJO_READ_ONLY to enable them",
+            "write operations are disabled; set FORGEJO_READ_ONLY=false to enable them",
         )
 
 
