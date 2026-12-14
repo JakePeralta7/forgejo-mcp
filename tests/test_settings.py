@@ -78,6 +78,11 @@ class TestLoadSettings:
         with pytest.raises(RuntimeError, match="FORGEJO_TIMEOUT"):
             load_settings(base_env(FORGEJO_TIMEOUT="0"))
 
+    @pytest.mark.parametrize("value", ["inf", "-inf", "nan", "Infinity"])
+    def test_nonfinite_timeout_raises(self, value):
+        with pytest.raises(RuntimeError, match="FORGEJO_TIMEOUT"):
+            load_settings(base_env(FORGEJO_TIMEOUT=value))
+
     def test_read_only_defaults_and_parses(self):
         assert load_settings(base_env()).read_only is False
         assert load_settings(base_env(FORGEJO_READ_ONLY="true")).read_only is True

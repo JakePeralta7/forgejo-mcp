@@ -8,6 +8,7 @@ only after settings are loaded and only when the process is not read-only.
 from __future__ import annotations
 
 import logging
+import math
 import os
 import sys
 from collections.abc import Mapping
@@ -78,8 +79,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         timeout = float(timeout_raw) if timeout_raw else _DEFAULT_TIMEOUT
     except ValueError:
         raise RuntimeError(f"Invalid FORGEJO_TIMEOUT: {timeout_raw!r}") from None
-    if timeout <= 0:
-        raise RuntimeError(f"FORGEJO_TIMEOUT must be positive: {timeout!r}")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise RuntimeError(f"FORGEJO_TIMEOUT must be a finite positive number: {timeout_raw!r}")
 
     max_rows_raw = env.get("FORGEJO_MAX_ROWS", "").strip()
     max_rows = (
