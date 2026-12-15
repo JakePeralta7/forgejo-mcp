@@ -170,7 +170,11 @@ file in the same commit.
 
 ## Releasing
 
-Every push to `main` runs lint, typecheck, tests, docker build and integration,
-then publishes `ghcr.io/<owner>/<repo>:<version>` and `:latest`, where
-`<version>` is read from `pyproject.toml`. Releasing = bump `version` in
+Every push to `main` runs lint, typecheck, tests, docker build and integration
+(`ci.yml`); the release workflow (`release.yml`) then runs mypy + tests and
+publishes `ghcr.io/<owner>/<repo>:<version>` and `:latest` (SBOM + provenance
+attestations), where `version` is read from `pyproject.toml`. Before
+publishing, the release workflow fails closed if the `ghcr.io` `<version>`
+tag already exists — version tags are immutable, so a push that does not bump
+`version` fails the release at that gate. Releasing = bump `version` in
 `pyproject.toml` and push to main. Git tags are not used for releases.

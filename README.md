@@ -243,10 +243,12 @@ described in `evals/README.md`.
 
 ## Releasing
 
-Every push to `main` runs tests, then publishes
-`ghcr.io/<owner>/<repo>:<version>` + `:latest`, where `<version>` is read from
-`version` in `pyproject.toml`. To release, bump the version and merge to main.
-Git tags are not used.
+Every push to `main` runs mypy + tests, then publishes
+`ghcr.io/<owner>/<repo>:<version>` + `:latest` (with SBOM and provenance
+attestations), where `<version>` is read from `version` in `pyproject.toml`.
+Version tags are immutable: the release workflow refuses to overwrite an
+existing `<version>` tag (fail-closed), so to release, bump the version and
+merge to main — a push without a bump fails the release. Git tags are not used.
 
 ## License
 
