@@ -2,6 +2,10 @@
 
 Guidance for AI agents working on the forgejo-mcp codebase.
 
+## Purpose
+
+An MCP server (stdio) for the Forgejo REST API: manage repositories, branches, files, commits, releases, issues, pull requests, Actions workflow runs, organizations, and notifications. Configuration is via environment variables only; see `README.md`.
+
 ## Commands and verification tiers
 
 - Install: `uv sync --group dev` (Python >= 3.14; creates `.venv`).
