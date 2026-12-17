@@ -4,6 +4,7 @@ import pytest
 
 import forgejo_mcp.server as server
 from forgejo_mcp.helpers.orgs import (
+    do_create_org_repo,
     do_list_org_members,
     do_list_org_repos,
     do_list_user_orgs,
@@ -42,6 +43,34 @@ class TestOrgRepos:
         kwargs = client.request.call_args.kwargs
         assert kwargs["params"] == {"page": 1, "limit": 21}
         assert client.request.call_args.args[1] == "/orgs/org/repos"
+
+
+class TestCreateOrgRepo:
+    def test_body(self, client):
+        json_response(client, {"name": "new", "full_name": "org/new"})
+        result = do_create_org_repo(
+            client, "org", "new", private=True, description="desc", auto_init=True
+        )
+        assert result["full_name"] == "org/new"
+        args, kwargs = client.request.call_args
+        assert args[0] == "POST"
+        assert args[1] == "/orgs/org/repos"
+        assert kwargs["json"] == {
+            "name": "new",
+            "private": True,
+            "auto_init": True,
+            "description": "desc",
+        }
+
+    def test_defaults(self, client):
+        json_response(client, {"name": "new"})
+        do_create_org_repo(client, "org", "new")
+        kwargs = client.request.call_args.kwargs
+        assert kwargs["json"] == {
+            "name": "new",
+            "private": False,
+            "auto_init": False,
+        }
 
 
 class TestOrgMembers:

@@ -168,6 +168,7 @@ tokens, passwords and file contents are never logged.
 | --- | --- |
 | `list_user_orgs(username, page, limit)` | List a user's organizations |
 | `list_org_repos(org, page, limit)` | List an org's repositories |
+| `create_org_repo(org, name, private, description, auto_init)` | Create a repository owned by an organization |
 | `list_org_members(org, page, limit)` | List an org's members |
 | `search_org_teams(org, q, page, limit)` | Search teams in an org |
 

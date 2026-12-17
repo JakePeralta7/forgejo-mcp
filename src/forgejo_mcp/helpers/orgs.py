@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from forgejo_mcp import runtime
 from forgejo_mcp.client import Client
-from forgejo_mcp.helpers._shared import paged
+from forgejo_mcp.helpers._shared import paged, write
 from forgejo_mcp.results import ListResult
 from forgejo_mcp.schema import Limit, Org, Page, Query, Username
 
@@ -43,6 +45,25 @@ def do_search_org_teams(
     )
 
 
+@runtime.forgejo_errors
+def do_create_org_repo(
+    client: Client,
+    org: str,
+    name: str,
+    private: bool = False,
+    description: str | None = None,
+    auto_init: bool = False,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "name": name,
+        "private": private,
+        "auto_init": auto_init,
+    }
+    if description:
+        body["description"] = description
+    return write(client, "POST", f"/orgs/{org}/repos", json=body)
+
+
 @runtime.mcp.tool(annotations=runtime.READ_ONLY)
 def list_user_orgs(username: Username, page: Page = 1, limit: Limit = 50) -> ListResult:
     """List a user's organizations (paginated)."""
@@ -72,11 +93,26 @@ def search_org_teams(
     return do_search_org_teams(runtime.get_client(), org, q, page, limit)
 
 
+def _register_create_org_repo() -> None:
+    @runtime.mcp.tool(annotations=runtime.WRITE_SAFE)
+    def create_org_repo(
+        org: Org,
+        name: str,
+        private: bool = False,
+        description: str | None = None,
+        auto_init: bool = False,
+    ) -> dict[str, Any]:
+        """Create a repository owned by an organization."""
+        return do_create_org_repo(runtime.get_client(), org, name, private, description, auto_init)
+
+
 def register_writes() -> None:
-    """This domain has no write tools."""
+    """Register this domain's write tools."""
+    _register_create_org_repo()
 
 
 __all__ = [
+    "do_create_org_repo",
     "do_list_org_members",
     "do_list_org_repos",
     "do_list_user_orgs",

@@ -26,6 +26,7 @@ EXPECTED_TOOLS = set(
     create_issue_comment
     create_label
     create_milestone
+    create_org_repo
     create_pull_request
     create_pull_review
     create_release
