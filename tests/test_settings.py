@@ -108,8 +108,6 @@ class TestEnvBool:
     def test_unset_returns_default(self):
         assert env_bool("NOPE", {}, True) is True
         assert env_bool("NOPE", {}, False) is False
-
-    def test_blank_returns_default(self):
         assert env_bool("NOPE", {"NOPE": ""}, True) is True
 
 

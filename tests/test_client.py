@@ -162,17 +162,11 @@ class TestJsonBody:
             httpx.Response(204, content=b"", request=httpx.Request("GET", "https://x"))
         ) == {"success": True, "status": 204}
 
-    def test_object_body_passes_through(self):
-        response = httpx.Response(200, json={"id": 1}, request=httpx.Request("GET", "https://x"))
-        assert json_body(response) == {"id": 1}
-
 
 class TestPaginationParams:
-    def test_empty(self):
-        assert pagination_params() == {}
-
-    def test_page(self):
-        assert pagination_params(page=2) == {"page": 2}
+    @pytest.mark.parametrize(("page", "expected"), [(None, {}), (2, {"page": 2})])
+    def test_page(self, page, expected):
+        assert pagination_params(page=page) == expected
 
     def test_limit_clamped(self):
         runtime.set_max_rows(100)

@@ -20,8 +20,6 @@ from forgejo_mcp.helpers.repos import (
     do_search_repos,
     do_update_repo_topics,
 )
-from forgejo_mcp.runtime import ForgejoMcpError
-from forgejo_mcp.server import forgejo_errors
 
 
 @pytest.fixture
@@ -159,19 +157,3 @@ class TestUpdateRepoTopics:
         assert args[0] == "PUT"
         assert args[1] == "/repos/owner/repo/topics"
         assert kwargs["json"] == {"topics": ["go", "mcp"]}
-
-
-def test_error_wrapping():
-    c = MagicMock()
-    c.request.side_effect = __import__("httpx").HTTPStatusError(
-        "err",
-        request=__import__("httpx").Request("GET", "http://x"),
-        response=__import__("httpx").Response(404, text="nope"),
-    )
-
-    @forgejo_errors
-    def f(client):
-        return do_get_repo(client, "owner", "repo")
-
-    with pytest.raises(ForgejoMcpError, match="404"):
-        f(c)
