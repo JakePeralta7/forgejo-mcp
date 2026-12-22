@@ -64,17 +64,15 @@ class TestGetFileContent:
 
 
 class TestListRepoCommits:
-    def test_with_branch(self, client):
+    @pytest.mark.parametrize(("branch", "expected_sha"), [("main", "main"), (None, None)])
+    def test_branch_is_forwarded_as_sha(self, client, branch, expected_sha):
         json_response(client, [{"sha": "a"}], headers={"x-total-count": "1"})
-        do_list_repo_commits(client, "owner", "repo", branch="main", limit=30)
-        kwargs = client.request.call_args.kwargs
-        assert kwargs["params"]["sha"] == "main"
-
-    def test_no_branch_no_sha(self, client):
-        json_response(client, [{"sha": "a"}], headers={"x-total-count": "1"})
-        do_list_repo_commits(client, "owner", "repo")
-        kwargs = client.request.call_args.kwargs
-        assert "sha" not in kwargs["params"]
+        do_list_repo_commits(client, "owner", "repo", branch=branch)
+        params = client.request.call_args.kwargs["params"]
+        if expected_sha is None:
+            assert "sha" not in params
+        else:
+            assert params["sha"] == expected_sha
 
 
 class TestGetCommit:
@@ -218,7 +216,8 @@ class TestListRepoFiles:
         assert result["total_count"] == 1
         assert client.request.call_args.args[1] == "/repos/owner/repo/git/trees/v1.0.0"
 
-    def test_path_filter(self, client):
+    @pytest.mark.parametrize("path", ["/src/", "/src"])
+    def test_path_filter(self, client, path):
         client.request.side_effect = [
             _resp({"default_branch": "main"}),
             _resp(
@@ -256,165 +255,55 @@ class TestListRepoFiles:
                 }
             ),
         ]
-        result = do_list_repo_files(client, "owner", "repo", path="/src/")
+        result = do_list_repo_files(client, "owner", "repo", path=path)
         assert result["total_count"] == 2
         assert result["items"][0]["path"] == "src/main.py"
         assert result["items"][1]["path"] == "src/utils.py"
 
-    def test_path_without_trailing_slash(self, client):
-        client.request.side_effect = [
-            _resp({"default_branch": "main"}),
-            _resp(
-                {
-                    "tree": [
-                        {
-                            "path": "src/main.py",
-                            "type": "blob",
-                            "sha": "sha2",
-                            "size": 200,
-                            "mode": "100644",
-                        },
-                        {
-                            "path": "src/utils.py",
-                            "type": "blob",
-                            "sha": "sha3",
-                            "size": 150,
-                            "mode": "100644",
-                        },
-                    ]
-                }
+    @pytest.mark.parametrize(
+        ("tree_paths", "list_kwargs", "expected_total", "expected_paths"),
+        [
+            (
+                ["README.md", "src/main.py", "src/utils.py", "src/sub/deep.py"],
+                {"depth": 0},
+                1,
+                {"README.md"},
             ),
-        ]
-        result = do_list_repo_files(client, "owner", "repo", path="/src")
-        assert result["total_count"] == 2
-
-    def test_depth_zero(self, client):
+            (
+                ["README.md", "src/main.py", "src/utils.py", "src/sub/deep.py"],
+                {"depth": 1},
+                3,
+                {"README.md", "src/main.py", "src/utils.py"},
+            ),
+            (
+                ["src/main.py", "src/utils.py", "src/sub/deep.py", "src/sub/nested/deeper.py"],
+                {"path": "/src/", "depth": 1},
+                3,
+                {"src/main.py", "src/utils.py", "src/sub/deep.py"},
+            ),
+        ],
+    )
+    def test_depth_filter(self, client, tree_paths, list_kwargs, expected_total, expected_paths):
         client.request.side_effect = [
             _resp({"default_branch": "main"}),
             _resp(
                 {
                     "tree": [
                         {
-                            "path": "README.md",
+                            "path": path,
                             "type": "blob",
-                            "sha": "sha1",
+                            "sha": f"sha{index}",
                             "size": 100,
                             "mode": "100644",
-                        },
-                        {
-                            "path": "src/main.py",
-                            "type": "blob",
-                            "sha": "sha2",
-                            "size": 200,
-                            "mode": "100644",
-                        },
-                        {
-                            "path": "src/utils.py",
-                            "type": "blob",
-                            "sha": "sha3",
-                            "size": 150,
-                            "mode": "100644",
-                        },
-                        {
-                            "path": "src/sub/deep.py",
-                            "type": "blob",
-                            "sha": "sha4",
-                            "size": 300,
-                            "mode": "100644",
-                        },
+                        }
+                        for index, path in enumerate(tree_paths)
                     ]
                 }
             ),
         ]
-        result = do_list_repo_files(client, "owner", "repo", depth=0)
-        assert result["total_count"] == 1
-        assert result["items"][0]["path"] == "README.md"
-
-    def test_depth_one(self, client):
-        client.request.side_effect = [
-            _resp({"default_branch": "main"}),
-            _resp(
-                {
-                    "tree": [
-                        {
-                            "path": "README.md",
-                            "type": "blob",
-                            "sha": "sha1",
-                            "size": 100,
-                            "mode": "100644",
-                        },
-                        {
-                            "path": "src/main.py",
-                            "type": "blob",
-                            "sha": "sha2",
-                            "size": 200,
-                            "mode": "100644",
-                        },
-                        {
-                            "path": "src/utils.py",
-                            "type": "blob",
-                            "sha": "sha3",
-                            "size": 150,
-                            "mode": "100644",
-                        },
-                        {
-                            "path": "src/sub/deep.py",
-                            "type": "blob",
-                            "sha": "sha4",
-                            "size": 300,
-                            "mode": "100644",
-                        },
-                    ]
-                }
-            ),
-        ]
-        result = do_list_repo_files(client, "owner", "repo", depth=1)
-        assert result["total_count"] == 3
-        paths = {item["path"] for item in result["items"]}
-        assert paths == {"README.md", "src/main.py", "src/utils.py"}
-
-    def test_depth_with_path(self, client):
-        client.request.side_effect = [
-            _resp({"default_branch": "main"}),
-            _resp(
-                {
-                    "tree": [
-                        {
-                            "path": "src/main.py",
-                            "type": "blob",
-                            "sha": "sha2",
-                            "size": 200,
-                            "mode": "100644",
-                        },
-                        {
-                            "path": "src/utils.py",
-                            "type": "blob",
-                            "sha": "sha3",
-                            "size": 150,
-                            "mode": "100644",
-                        },
-                        {
-                            "path": "src/sub/deep.py",
-                            "type": "blob",
-                            "sha": "sha4",
-                            "size": 300,
-                            "mode": "100644",
-                        },
-                        {
-                            "path": "src/sub/nested/deeper.py",
-                            "type": "blob",
-                            "sha": "sha5",
-                            "size": 400,
-                            "mode": "100644",
-                        },
-                    ]
-                }
-            ),
-        ]
-        result = do_list_repo_files(client, "owner", "repo", path="/src/", depth=1)
-        assert result["total_count"] == 3
-        paths = {item["path"] for item in result["items"]}
-        assert paths == {"src/main.py", "src/utils.py", "src/sub/deep.py"}
+        result = do_list_repo_files(client, "owner", "repo", **list_kwargs)
+        assert result["total_count"] == expected_total
+        assert {item["path"] for item in result["items"]} == expected_paths
 
     def test_includes_directories(self, client):
         client.request.side_effect = [

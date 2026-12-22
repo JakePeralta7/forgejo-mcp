@@ -59,18 +59,12 @@ def _job_permissions(job: str) -> dict[str, str]:
 def test_every_action_is_sha_pinned() -> None:
     uses = _USES.findall(RELEASE)
     assert uses, "release.yml has no uses: entries"
+    assert {ref.partition("@")[0] for ref in uses} == set(EXPECTED_PINS)
+    # Per-occurrence: every uses: line (checkout appears in both jobs)
+    # must carry the template SHA for that action, not just one of them.
     for ref in uses:
         action, _, pin = ref.partition("@")
         assert _SHA_PIN.fullmatch(pin), f"{action} is not pinned to a 40-hex SHA: {ref}"
-
-
-def test_action_pins_match_the_template() -> None:
-    refs = _USES.findall(RELEASE)
-    assert {ref.partition("@")[0] for ref in refs} == set(EXPECTED_PINS)
-    # Per-occurrence: every uses: line (checkout appears in both jobs)
-    # must carry the template SHA for that action, not just one of them.
-    for ref in refs:
-        action, _, pin = ref.partition("@")
         assert pin == EXPECTED_PINS[action], f"{action} pin drifted from template: {ref}"
 
 

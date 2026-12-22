@@ -46,31 +46,24 @@ class TestOrgRepos:
 
 
 class TestCreateOrgRepo:
-    def test_body(self, client):
+    @pytest.mark.parametrize(
+        ("create_kwargs", "expected"),
+        [
+            (
+                {"private": True, "description": "desc", "auto_init": True},
+                {"name": "new", "private": True, "auto_init": True, "description": "desc"},
+            ),
+            ({}, {"name": "new", "private": False, "auto_init": False}),
+        ],
+    )
+    def test_body(self, client, create_kwargs, expected):
         json_response(client, {"name": "new", "full_name": "org/new"})
-        result = do_create_org_repo(
-            client, "org", "new", private=True, description="desc", auto_init=True
-        )
+        result = do_create_org_repo(client, "org", "new", **create_kwargs)
         assert result["full_name"] == "org/new"
         args, kwargs = client.request.call_args
         assert args[0] == "POST"
         assert args[1] == "/orgs/org/repos"
-        assert kwargs["json"] == {
-            "name": "new",
-            "private": True,
-            "auto_init": True,
-            "description": "desc",
-        }
-
-    def test_defaults(self, client):
-        json_response(client, {"name": "new"})
-        do_create_org_repo(client, "org", "new")
-        kwargs = client.request.call_args.kwargs
-        assert kwargs["json"] == {
-            "name": "new",
-            "private": False,
-            "auto_init": False,
-        }
+        assert kwargs["json"] == expected
 
 
 class TestOrgMembers:

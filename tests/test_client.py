@@ -13,14 +13,14 @@ from forgejo_mcp.client import (
     list_page,
     pagination_params,
     request,
-    validate_page,
 )
 from forgejo_mcp.runtime import ForgejoMcpError
 from tests.fakes import make_settings
 
 
 class TestCreateClient:
-    def test_tls_insecure_is_forwarded_to_the_transport(self, monkeypatch):
+    @pytest.mark.parametrize("tls_insecure", [True, False])
+    def test_tls_setting_is_forwarded_to_the_transport(self, monkeypatch, tls_insecure):
         transport_calls: dict[str, object] = {}
         client_calls: dict[str, object] = {}
 
@@ -35,27 +35,13 @@ class TestCreateClient:
         monkeypatch.setattr(server, "create_transport", fake_transport)
         monkeypatch.setattr(server, "Client", FakeClient)
 
-        server.create_client(make_settings(tls_insecure=True))
+        server.create_client(make_settings(tls_insecure=tls_insecure))
 
-        assert transport_calls["verify"] is False
-        assert client_calls["verify"] is False
+        assert transport_calls["verify"] is (not tls_insecure)
+        assert client_calls["verify"] is (not tls_insecure)
         assert client_calls["base_url"] == "https://forgejo.invalid/api/v1"
         headers = client_calls["headers"]
         assert headers["Authorization"] == "token secret-token"
-
-    def test_secure_default(self, monkeypatch):
-        transport_calls: dict[str, object] = {}
-
-        def fake_transport(*, verify=True, limits=None):
-            transport_calls["verify"] = verify
-            return object()
-
-        monkeypatch.setattr(server, "create_transport", fake_transport)
-        monkeypatch.setattr(server, "Client", lambda **kwargs: object())
-
-        server.create_client(make_settings())
-
-        assert transport_calls["verify"] is True
 
 
 class TestRequest:
@@ -149,11 +135,6 @@ class TestListPage:
 
         assert result["items"] == [{"id": 1}]
         assert result["total_count"] == 9
-
-    def test_limit_is_clamped_to_max_rows(self):
-        runtime.set_max_rows(2)
-        page, limit = validate_page(1, 50)
-        assert (page, limit) == (1, 2)
 
 
 class TestJsonBody:

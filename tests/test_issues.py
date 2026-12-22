@@ -52,18 +52,19 @@ class TestGetIssue:
 
 
 class TestCreateIssue:
-    def test_body(self, client):
+    @pytest.mark.parametrize(
+        ("call_kwargs", "expected"),
+        [
+            ({"body": "desc", "labels": ["1"]}, {"title": "Bug", "body": "desc", "labels": [1]}),
+            ({"labels": [3, 4]}, {"title": "Bug", "labels": [3, 4]}),
+        ],
+    )
+    def test_body(self, client, call_kwargs, expected):
         json_response(client, {"number": 1}, status=201)
-        do_create_issue(client, "owner", "repo", "Bug", body="desc", labels=["1"])
+        do_create_issue(client, "owner", "repo", "Bug", **call_kwargs)
         kwargs = client.request.call_args.kwargs
-        assert kwargs["json"] == {"title": "Bug", "body": "desc", "labels": [1]}
+        assert kwargs["json"] == expected
         assert client.request.call_args.args[0] == "POST"
-
-    def test_labels_accept_ids(self, client):
-        json_response(client, {"number": 1}, status=201)
-        do_create_issue(client, "owner", "repo", "Bug", labels=[3, 4])
-        kwargs = client.request.call_args.kwargs
-        assert kwargs["json"] == {"title": "Bug", "labels": [3, 4]}
 
 
 class TestUpdateIssue:
