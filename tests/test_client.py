@@ -13,6 +13,7 @@ from forgejo_mcp.client import (
     list_page,
     pagination_params,
     request,
+    validate_page,
 )
 from forgejo_mcp.runtime import ForgejoMcpError
 from tests.fakes import make_settings
@@ -160,3 +161,17 @@ class TestPaginationParams:
     def test_limit_below_one_raises(self):
         with pytest.raises(ValueError, match=r"limit: must be >= 1 \(got 0\)"):
             pagination_params(limit=0)
+
+
+class TestValidatePage:
+    def test_limit_is_clamped_to_max_rows(self):
+        runtime.set_max_rows(100)
+        assert validate_page(1, 500) == (1, 100)
+
+    def test_explicit_max_rows_overrides_the_runtime_cap(self):
+        runtime.set_max_rows(100)
+        assert validate_page(2, 500, max_rows=50) == (2, 50)
+
+    def test_page_below_one_raises(self):
+        with pytest.raises(ValueError, match=r"page: must be >= 1 \(got 0\)"):
+            validate_page(0, 10)
